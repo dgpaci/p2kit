@@ -8,6 +8,7 @@ import tempfile
 import threading
 import unittest
 import unittest.mock
+from datetime import timedelta
 
 import desk_server as ds
 
@@ -300,6 +301,12 @@ class RegisterAdd(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.p.root, '.pm', 'registers', 'issues.yaml')))
         self.assertFalse(os.path.exists(os.path.join(self.p.root, '.pm', 'registers', 'risks.yaml')))
 
+    def test_a_write_to_pm_only_is_scoped_pm(self):
+        base = {'project': self.p.root, 'kind': 'log-add', 'type': 'note', 'text': 'a note'}
+        answer, _ = ds.run_action(self.p.home, base)
+        result, changed = ds.run_action(self.p.home, {**base, 'confirm': answer['hash']})
+        self.assertEqual((result['scope'], changed), ('pm', 'pm'))
+
     def test_a_preview_writes_nothing_and_a_change_after_it_is_refused(self):
         answer, changed = ds.run_action(self.p.home, {'project': self.p.root, 'kind': 'log-add', 'type': 'note', 'text': 'a note'})
         self.assertFalse(changed)
@@ -324,6 +331,16 @@ class ChangedStamp(unittest.TestCase):
                 stamp = json.load(handle)
             self.assertEqual(stamp['project'], '/p')
             self.assertGreaterEqual(stamp['at'], before)
+
+    def test_the_stamp_keeps_each_projects_last_forge_write(self):
+        with tempfile.TemporaryDirectory() as home:
+            ds.mark_changed(home, '/a', 'forge')
+            ds.mark_changed(home, '/b', 'pm')
+            with open(os.path.join(home, ds.DESK_DIR, ds.CHANGED_FILE)) as handle:
+                stamp = json.load(handle)
+            self.assertEqual((stamp['project'], stamp['scope']), ('/b', 'pm'))
+            self.assertEqual(list(stamp['forgeAt']), ['/a'])
+            self.assertLessEqual(stamp['forgeAt']['/a'], stamp['at'])
 
 
 class SharedCases(unittest.TestCase):
@@ -417,6 +434,7 @@ class Package(unittest.TestCase):
         self.assertEqual([(i['ref'], i['milestone']) for i in preview['others']], [('PR #18', 'Old')])
         self.assertEqual([s['ref'] for s in preview['skipped']], ['#20', '#99'])
         self.assertEqual(result['done'], ['milestone Login created', '#12 assigned', 'PR #18 assigned', 'WP-02 written'])
+        self.assertEqual(result['scope'], 'forge')
         self.assertIn(('PATCH', 'repos/o/r/issues/18', {'milestone': 9}), self.forge.calls)
         self.assertEqual(self.p.read('.pm/work-packages/WP-02.md'),
                          '---\nid: WP-02\ntitle: Login\nproduct: work-package\nstage: 2\nstatus: draft\nmilestone: Login\n---\n\n'
@@ -626,6 +644,32 @@ class IssueMilestone(unittest.TestCase):
             ds.run_action(self.p.home, {**base, 'confirm': answer['hash']}, self.forge)
         self.assertFalse([c for c in self.forge.calls if c[0] in ('POST', 'PATCH')])
 
+    def test_several_items_go_into_the_milestone_in_one_preview_the_closed_and_present_left_out(self):
+        self.p.write('.pm/work-packages/WP-05.md', '---\nid: WP-05\ntitle: Docs\nstatus: draft\n---\n')
+        base = {'project': self.p.root, 'kind': 'wp-attach', 'wp': 'WP-05', 'numbers': [12, 18, 20, 12]}
+        answer, _ = ds.run_action(self.p.home, base, self.forge)
+        preview = answer['preview']
+        self.assertEqual((preview['kind'], preview['summary'], preview['milestone']['action']),
+                         ('wp-attach-milestone', 'Attach 2 items to WP-05 — milestone Docs', 'create'))
+        self.assertEqual([(i['ref'], i['before']) for i in preview['items']], [('#12', ''), ('PR #18', 'Old')])
+        self.assertEqual(preview['skipped'], [{'ref': '#20', 'reason': 'closed'}])
+        self.assertFalse([c for c in self.forge.calls if c[0] != 'GET'])
+        result, scope = ds.run_action(self.p.home, {**base, 'confirm': answer['hash']}, self.forge)
+        self.assertEqual(scope, 'forge')
+        self.assertEqual(result['done'], ['milestone Docs created', '#12 in milestone Docs', 'PR #18 in milestone Docs', 'WP-05 linked to milestone Docs'])
+        self.assertEqual([c for c in self.forge.calls if c[0] == 'PATCH'],
+                         [('PATCH', 'repos/o/r/issues/12', {'milestone': 9}), ('PATCH', 'repos/o/r/issues/18', {'milestone': 9})])
+
+    def test_attaching_several_is_refused_when_nothing_is_left_or_the_package_is_done(self):
+        self.p.write('.pm/work-packages/WP-06.md', '---\nid: WP-06\ntitle: Done\nstatus: completed\nmilestone: Login\n---\n')
+        cases = ((dict(wp='WP-02', numbers=[19, 20]), 'nothing to attach: #19 already in Login, #20 closed'),
+                 (dict(wp='WP-06', numbers=[12]), 'WP-06 is completed'),
+                 (dict(wp='WP-02', numbers=[]), 'pick from 1 to'))
+        for request, message in cases:
+            with self.subTest(request=request), self.assertRaisesRegex(ds.ActionError, message):
+                ds.run_action(self.p.home, {'project': self.p.root, 'kind': 'wp-attach', **request}, self.forge)
+        self.assertFalse([c for c in self.forge.calls if c[0] != 'GET'])
+
     def test_a_change_on_the_forge_between_preview_and_confirm_is_refused(self):
         base = {'project': self.p.root, 'kind': 'issue-milestone', 'number': 12, 'wp': 'WP-02'}
         answer, _ = ds.run_action(self.p.home, base, self.forge)
@@ -783,6 +827,16 @@ class CrossRepo(unittest.TestCase):
         with self.assertRaisesRegex(ds.ActionError, 'drop it on the work package'):
             self.act(kind='issue-milestone', number=7, wp='WP-01')
 
+    def test_several_items_join_the_work_packages_items_in_one_write(self):
+        preview, result = self.act(kind='wp-attach', wp='WP-01', numbers=['PR core#3', 'acme/app#7', 'acme/app#8', 'core#4'])
+        self.assertEqual((preview['kind'], preview['summary']), ('wp-attach-items', 'Attach 2 items to WP-01'))
+        self.assertEqual(preview['skipped'], [{'ref': 'PR core#3', 'reason': 'already an item of WP-01'}, {'ref': 'acme/app#8', 'reason': 'closed'}])
+        self.assertEqual(preview['changes'], [{'line': 7, 'before': 'items: [core#3]', 'after': 'items: [core#3, acme/app#7, core#4]'}])
+        self.assertEqual(result['done'], ['acme/app#7, core#4 in the items of WP-01'])
+        self.assertEqual(result['scope'], 'pm')
+        self.assertIn('items: [core#3, acme/app#7, core#4]\n', self.p.read('.pm/work-packages/WP-01.md'))
+        self.assertEqual({c[0] for f in self.forges.values() for c in f.calls}, {'GET'})
+
     def test_a_package_writes_a_work_package_naming_its_open_items(self):
         preview, result = self.act(kind='package', title='Login', refs=['PR core#3', 'acme/app#8', 'acme/app#7'])
         self.assertEqual(preview['kind'], 'package-items')
@@ -800,6 +854,90 @@ class CrossRepo(unittest.TestCase):
         self.assertEqual(result['done'], ['acme/app#9 created, assigned to Davide Paci', 'acme/app#9 in the items of WP-01'])
         self.assertIn(('POST', 'repos/acme/app/issues', {'title': 'Export', 'body': '', 'assignees': ['dgpaci']}), self.forges['acme/app'].calls)
         self.assertIn('items: [core#3, acme/app#9]\n', self.p.read('.pm/work-packages/WP-01.md'))
+
+
+class Timesheet(unittest.TestCase):
+    """Closing a day from the desk: server/timesheet.py run as /pm-log runs it, on the time log of the given home."""
+
+    def setUp(self):
+        self.p = Project()
+        self.day = ds.timelog.now().date().isoformat()
+        start = ds.timelog.parse_time(f'{self.day}T00:10')
+        ds.timelog.append_interval(self.p.home, {'start': ds.timelog.iso(start), 'end': ds.timelog.iso(start + timedelta(minutes=50)),
+                                                 'remote': None, 'ref': '#7', 'kind': 'dev', 'source': 'forge-desk', 'project': self.p.root})
+
+    def tearDown(self):
+        self.p.temp.cleanup()
+
+    def run_op(self, **request):
+        return ds.run_timesheet(self.p.home, {'project': self.p.root, 'date': self.day, 'login': 'pm', **request})
+
+    def test_show_drafts_and_writes_nothing_then_write_takes_the_drafts_hash(self):
+        draft, changed = self.run_op(op='show')
+        self.assertEqual(changed, '')
+        self.assertEqual([(line['ref'], line['kind'], line['minutes']) for line in draft['lines']], [('#7', 'dev', 50)])
+        self.assertFalse(os.path.exists(os.path.join(self.p.root, draft['file'])))
+        with self.assertRaisesRegex(ds.ActionError, 'the time log changed since the draft'):
+            self.run_op(op='write', hash='0' * 64)
+        written, changed = self.run_op(op='write', hash=draft['hash'])
+        self.assertEqual((written['written'], changed), (1, 'pm'))
+        self.assertIn(f"date: {self.day}, ref: '#7', kind: dev, minutes: 50", self.p.read(draft['file']))
+
+    def test_refused_requests(self):
+        cases = ((dict(op='delete'), 'op must be'), (dict(op='show', date='30/11'), 'yyyy-mm-dd'),
+                 (dict(op='write', hash='x'), 'needs the hash'), (dict(op='push'), 'only Forgejo tracks time'))
+        for request, message in cases:
+            with self.subTest(request=request), self.assertRaisesRegex(ds.ActionError, message):
+                self.run_op(**request)
+        with self.assertRaisesRegex(ds.ActionError, 'not in projects.yaml'):
+            ds.run_timesheet(self.p.home, {'op': 'show', 'project': '/elsewhere', 'date': self.day})
+
+
+class CommitPm(unittest.TestCase):
+    """Committing a project's .pm/ from the desk: its changes alone, under the preview's hash."""
+
+    def setUp(self):
+        self.p = Project()
+        for args in (('init', '-q', '-b', 'main'), ('config', 'user.email', 't@example.com'), ('config', 'user.name', 'T'),
+                     ('add', '-A'), ('commit', '-q', '-m', 'start')):
+            ds.git(self.p.root, *args)
+
+    def tearDown(self):
+        self.p.temp.cleanup()
+
+    def run_op(self, **request):
+        return ds.run_commit(self.p.home, {'project': self.p.root, **request})[0]
+
+    def test_only_pm_is_committed_and_other_staged_changes_stay_staged(self):
+        self.p.write('.pm/work-packages/WP-01.md', WP.format(status='archived'))
+        self.p.write('.pm/registers/daily-log.yaml', 'entries: []\n')
+        self.p.write('code.py', 'x = 1\n')
+        ds.git(self.p.root, 'add', 'code.py')
+        shown = self.run_op(op='show')
+        self.assertEqual((shown['branch'], [f['path'] for f in shown['files']]), ('main', ['.pm/registers/daily-log.yaml', '.pm/work-packages/WP-01.md']))
+        self.assertEqual(shown['message'], 'chore(pm): update the daily log and WP-01')
+        self.assertIn('+status: archived', shown['diff'])
+        self.assertIn('+++ b/.pm/registers/daily-log.yaml\n+entries: []', shown['diff'])
+        with self.assertRaisesRegex(ds.ActionError, 'changed since the preview'):
+            self.run_op(op='commit', hash='0' * 64, message='x')
+        done = self.run_op(op='commit', hash=shown['hash'], message=' chore(pm): close WP-01 ')
+        self.assertEqual(done['files'], 2)
+        self.assertEqual(ds.git(self.p.root, 'log', '-1', '--format=%s').strip(), 'chore(pm): close WP-01')
+        self.assertEqual(ds.git(self.p.root, 'show', '--name-only', '--format=', 'HEAD').split(), ['.pm/registers/daily-log.yaml', '.pm/work-packages/WP-01.md'])
+        self.assertEqual(ds.git(self.p.root, 'status', '--porcelain').strip(), 'A  code.py')
+        with self.assertRaisesRegex(ds.ActionError, 'nothing to commit in .pm/'):
+            self.run_op(op='show')
+
+    def test_refused_without_message_or_on_no_branch(self):
+        self.p.write('.pm/project.yaml', 'name: Q\n')
+        shown = self.run_op(op='show')
+        with self.assertRaisesRegex(ds.ActionError, 'needs a message'):
+            self.run_op(op='commit', hash=shown['hash'], message='  ')
+        ds.git(self.p.root, 'switch', '-q', '-c', 'docs/x')
+        self.assertEqual((self.run_op(op='show')['branch'], self.run_op(op='show')['default']), ('docs/x', 'main'))
+        ds.git(self.p.root, 'checkout', '-q', '--detach')
+        with self.assertRaisesRegex(ds.ActionError, 'detached HEAD'):
+            self.run_op(op='show')
 
 
 class FakeClaude:

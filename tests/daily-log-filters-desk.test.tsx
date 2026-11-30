@@ -29,7 +29,7 @@ const RUN = { command: 'pm-desk', args: '', origin: { kind: 'composer' }, presen
 test('the Daily log tells its kinds apart and filters by day, kind and text, in the page and the pane', async ($, on) => {
   // wf:contract: Page: each entry's kind is a pill with class kind-<kind>, coloured per kind; its source a symbol (⑂ forge, ◎ meeting, ✎ manual).
   // wf:contract: Page: a filter bar heads the list (a day select, a chip per kind present, a search box) and redraws only the list.
-  // wf:contract: Page: while a log filter is set the page does not reload itself; another project starts unfiltered.
+  // wf:contract: Page: the page redraws in place and keeps a log filter that is set; another project starts unfiltered.
   // wf:contract: Pane: a log line takes its kind's colour (decision cyan, action yellow, problem magenta, note green); an overdue action stays red.
   const files = (path: string) => ({ path, project: FILES[`${path}/.pm/project.yaml`], products: [], workPackages: [], dailyLog: FILES[`${path}/.pm/registers/daily-log.yaml`] })
   const page = renderBoard({ projects: [buildProject(files('/t/logged'), '2026-11-20')], refreshedAt: NOW, errors: [] })
@@ -47,7 +47,9 @@ test('the Daily log tells its kinds apart and filters by day, kind and text, in 
   expect(script).toContain('if (logFor !== p.path) {')
   // The search splits on whitespace: the template literal must keep the backslash.
   expect(script).toContain('.split(/\\s+/)')
-  expect(script).toContain('if (dialogOpen || dragging) return; if (isLogFiltered()) return; if (!pickedItems.size && !pickedActions.size) location.reload()')
+  // The page redraws in place, keeping the filters, and never while the search field has the focus.
+  expect(script).toContain('if (dialogOpen || dragging || isTyping()) return; void redrawFresh(false)')
+  expect(script).not.toContain('location.reload()\n}, data.reloadMs)')
   expect(script).not.toContain('${')
 
   // The pane, from a real read. ui.find ignores a color key: the colour is read from the found element's props.

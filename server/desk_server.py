@@ -4,9 +4,13 @@
 Started by the mod (hooks/server.ts) for the life of the module; standard library only.
 Every action is shown first (POST /action returns a preview and its hash) and applied only
 when the request carries that hash and the preview, computed again, still matches it.
-It edits files of the projects listed in ~/.config/p2kit/projects.yaml, never commits,
+It edits files of the projects listed in ~/.config/p2kit/projects.yaml, commits only their .pm/ and only on POST /commit,
 and writes to a forge only through the CLI or token the user has already set up.
 GET /doc?path=<file> renders a project's Markdown document as an HTML page (server/doc_page.py).
+POST /timesheet {op, project, date} closes a day of the PM's time as /pm-log does, through server/timesheet.py: `show` drafts
+the timesheet lines, `write` writes them under the draft's hash, `push` sends the issue lines to Forgejo's tracked times.
+POST /commit {op, project} commits the project's .pm/ changes alone: `show` previews the diff and a message, `commit` commits
+them under the preview's hash, `push` pushes the branch on its own confirm. It never touches a file outside .pm/.
 GET /clock answers the desk clock and today's logged minutes per project; POST /clock starts, switches or stops it
 (server/timelog.py): the PM's own time, written to the local time log, never to a project. --timelog-home keeps the
 clock and the time log in the real home when --home is a desk of its own (the dev desk).
@@ -14,8 +18,9 @@ POST /draft {project, target, fields} runs a headless `claude -p` in the project
 mode and answers the fields it drafted: nothing is written, by Claude or by the helper. Its model is --draft-model, else
 $P2KIT_DRAFT_MODEL, else sonnet.
 
-stdout, read by the mod: `listening <port>` once, then `changed <project path>` per write.
-Each write also stamps ~/.claude/p2kit/desk-changed.json, so every session reads the forge again.
+stdout, read by the mod: `listening <port>` once, then `changed <scope> <project path>` per write, the scope `pm` when
+only .pm/ files changed and `forge` when the forge was written too: the mod reads the forge again only for the latter.
+Each write also stamps ~/.claude/p2kit/desk-changed.json, so every other session does the same.
 """
 
 import argparse
@@ -1153,19 +1158,8 @@ def plan_issue_milestone(root, home, request, forge=None):
     number, wp = request.get('number'), request.get('wp')
     if not (isinstance(number, int) and not isinstance(number, bool) and number > 0):
         raise ActionError('an issue or pull request is a number')
-    path = wp_path(root, wp)
-    text = read_text(path)
-    title, link = read_key(text, 'milestone'), None
-    if not title:
-        title = (read_key(text, 'title') or '').strip()
-        if not title:
-            raise ActionError(f'{wp} has no milestone and no title to name one after')
-        _, change = set_key(text, 'milestone', to_scalar(title))
-        link = {'file': os.path.relpath(path, root), 'fileHash': file_hash(text), 'change': change}
     forge = forge or Forge(root, home)
-    milestone = next((m for m in forge.milestones() if m.get('title') == title), None)
-    if not milestone and not link:
-        raise ActionError(f'milestone {title} of {wp} is not on {forge.host}/{forge.repo}')
+    title, milestone, link = wp_milestone(root, wp, forge)
     item = forge.call('GET', f'repos/{forge.repo}/issues/{number}')
     ref = item_ref(item)
     if item.get('state') != 'open':
@@ -1180,23 +1174,53 @@ def plan_issue_milestone(root, home, request, forge=None):
     return {
         'kind': 'issue-milestone', 'project': root, 'forge': f'{forge.host}/{forge.repo}', 'wp': wp, 'summary': summary,
         'item': {'ref': ref, 'number': number, 'title': item.get('title', ''), 'kind': 'pr' if item.get('pull_request') is not None else 'issue'},
-        'before': before,
-        'milestone': {'title': title, 'key': forge.milestone_key(milestone) if milestone else None,
-                      'closed': bool(milestone) and milestone.get('state') == 'closed', 'action': 'reuse' if milestone else 'create'},
-        'link': link,
+        'before': before, 'milestone': milestone_plan(forge, title, milestone), 'link': link,
     }, forge
+
+
+def wp_milestone(root, wp, forge):
+    """The milestone of a work package: its title, the forge's milestone of that title (None when missing) and the link edit.
+
+    A work package without `milestone:` gets one named after its title: created on the forge, or the one already carrying that
+    title reused, and written in the work package's frontmatter; `link` carries that file edit, None otherwise.
+    """
+    path = wp_path(root, wp)
+    text = read_text(path)
+    title, link = read_key(text, 'milestone'), None
+    if not title:
+        title = (read_key(text, 'title') or '').strip()
+        if not title:
+            raise ActionError(f'{wp} has no milestone and no title to name one after')
+        _, change = set_key(text, 'milestone', to_scalar(title))
+        link = {'file': os.path.relpath(path, root), 'fileHash': file_hash(text), 'change': change}
+    milestone = next((m for m in forge.milestones() if m.get('title') == title), None)
+    if not milestone and not link:
+        raise ActionError(f'milestone {title} of {wp} is not on {forge.host}/{forge.repo}')
+    return title, milestone, link
+
+
+def milestone_plan(forge, title, milestone):
+    return {'title': title, 'key': forge.milestone_key(milestone) if milestone else None,
+            'closed': bool(milestone) and milestone.get('state') == 'closed', 'action': 'reuse' if milestone else 'create'}
 
 
 def apply_issue_milestone(root, preview, forge):
     """Creates the milestone when planned, attaches the item, writes the work package's `milestone:`; stops at the first failure."""
+    return apply_milestone_items(root, preview, forge, [preview['item']])
+
+
+def apply_milestone_items(root, preview, forge, items):
+    """Creates the milestone when planned, puts the items in it in order, writes the work package's `milestone:`; stops at the
+    first failure, saying what was done before it."""
     done, key = [], preview['milestone']['key']
     try:
         if key is None:
             created = forge.call('POST', f'repos/{forge.repo}/milestones', {'title': preview['milestone']['title']})
             key = forge.milestone_key(created)
             done.append(f"milestone {preview['milestone']['title']} created")
-        forge.call('PATCH', f"repos/{forge.repo}/issues/{preview['item']['number']}", {'milestone': key})
-        done.append(f"{preview['item']['ref']} in milestone {preview['milestone']['title']}")
+        for item in items:
+            forge.call('PATCH', f"repos/{forge.repo}/issues/{item['number']}", {'milestone': key})
+            done.append(f"{item['ref']} in milestone {preview['milestone']['title']}")
         if preview['link']:
             path = os.path.join(root, preview['link']['file'])
             text = read_text(path)
@@ -1290,6 +1314,70 @@ def plan_wp_items(root, home, request, forge=None):
     return preview, lambda: write_text(path, new_text)
 
 
+def plan_wp_attach(root, home, request, forge=None):
+    """Attaching several issues or pull requests to a work package, one preview. On a cross-repo project they join its
+    `items:` (one file written, the forge only read: `wp-attach-items`); else they go into its milestone, created after its title
+    when it has none (`wp-attach-milestone`). Closed items, and those already attached, are left out."""
+    wp, numbers = request.get('wp'), request.get('numbers')
+    if not isinstance(numbers, list) or not numbers or len(numbers) > MAX_ASSIGN_MANY:
+        raise ActionError(f'pick from 1 to {MAX_ASSIGN_MANY} issues or pull requests')
+    cross = project_repos(root) is not None
+    wanted = list(dict.fromkeys(to_item(entry.replace('PR ', '', 1) if isinstance(entry, str) else entry, cross) for entry in numbers))
+    path = wp_path(root, wp)
+    text = read_text(path)
+    if read_key(text, 'status') in ('completed', 'archived', 'cancelled'):
+        raise ActionError(f'{wp} is {read_key(text, "status")}')
+    count = lambda n: f'{n} item' + ('s' if n > 1 else '')
+    if cross:
+        refs, forges, items, skipped = parse_items(read_key(text, 'items')), {}, [], []
+        for repo, number in wanted:
+            key = f'{repo}#{number}'
+            try:
+                if repo not in forges:
+                    forges[repo] = forge_for(root, home, repo, forge)
+                item = forges[repo].call('GET', f'repos/{forges[repo].repo}/issues/{number}')
+            except ActionError as error:
+                skipped.append({'ref': key, 'reason': str(error)})
+                continue
+            ref = item_ref(item, repo)
+            if key in refs:
+                skipped.append({'ref': ref, 'reason': f'already an item of {wp}'})
+            elif item.get('state') != 'open':
+                skipped.append({'ref': ref, 'reason': 'closed'})
+            else:
+                items.append({'ref': ref, 'key': key, 'title': item.get('title', '')})
+        if not items:
+            raise ActionError(f'nothing to attach: {", ".join(s["ref"] + " " + s["reason"] for s in skipped)}')
+        new_text, change = set_key(text, 'items', render_items(refs + [i['key'] for i in items]))
+        preview = {
+            'kind': 'wp-attach-items', 'project': root, 'forge': ', '.join(dict.fromkeys(f'{f.host}/{f.repo}' for f in forges.values())),
+            'wp': wp, 'summary': f'Attach {count(len(items))} to {wp}', 'items': items, 'skipped': skipped,
+            'file': os.path.relpath(path, root), 'fileHash': file_hash(text), 'changes': [change],
+        }
+        return preview, lambda: (write_text(path, new_text), [f"{', '.join(i['ref'] for i in items)} in the items of {wp}"])[1]
+    forge = forge or Forge(root, home)
+    title, milestone, link = wp_milestone(root, wp, forge)
+    items, skipped = [], []
+    for _, number in wanted:
+        item = forge.call('GET', f'repos/{forge.repo}/issues/{number}')
+        ref = item_ref(item)
+        before = (item.get('milestone') or {}).get('title') or ''
+        if item.get('state') != 'open':
+            skipped.append({'ref': ref, 'reason': 'closed'})
+        elif before == title:
+            skipped.append({'ref': ref, 'reason': f'already in {title}'})
+        else:
+            items.append({'ref': ref, 'number': number, 'title': item.get('title', ''), 'before': before})
+    if not items:
+        raise ActionError(f'nothing to attach: {", ".join(s["ref"] + " " + s["reason"] for s in skipped)}')
+    preview = {
+        'kind': 'wp-attach-milestone', 'project': root, 'forge': f'{forge.host}/{forge.repo}', 'wp': wp,
+        'summary': f'Attach {count(len(items))} to {wp} — milestone {title}', 'items': items, 'skipped': skipped,
+        'milestone': milestone_plan(forge, title, milestone), 'link': link,
+    }
+    return preview, lambda: apply_milestone_items(root, preview, forge, items)
+
+
 def plan_package_items(root, home, request, forge=None):
     """The package of a cross-repo project: a new work package naming the open items in its `items:`; nothing on the forge."""
     title = request.get('title')
@@ -1369,8 +1457,15 @@ def preview_hash(preview):
     return hashlib.sha256(json.dumps(preview, sort_keys=True).encode()).hexdigest()
 
 
+# The previews whose action writes to the forge, not only to .pm/: after them the project's forge state is read again.
+FORGE_WRITES = ('assign', 'assign-many', 'issue-milestone', 'issue-create', 'package', 'wp-attach-milestone')
+
+
 def run_action(home, request, forge=None):
-    """Preview an action; with `confirm` equal to the preview's hash, apply it. Returns the answer and whether a file changed."""
+    """Preview an action; with `confirm` equal to the preview's hash, apply it.
+
+    Returns the answer and what the write touched: '' for a preview, 'forge' when it wrote to the forge, else 'pm'.
+    """
     if not isinstance(request, dict):
         raise ActionError('not an action')
     root = project_root(home, request.get('project'))
@@ -1394,6 +1489,8 @@ def run_action(home, request, forge=None):
     elif request.get('kind') == 'wp-items':
         preview, write = plan_wp_items(root, home, request, forge)
         apply = lambda: (write(), ['written'])[1]
+    elif request.get('kind') == 'wp-attach':
+        preview, apply = plan_wp_attach(root, home, request, forge)
     elif request.get('kind') == 'package' and project_repos(root) is not None:
         preview, write = plan_package_items(root, home, request, forge)
         apply = write
@@ -1415,10 +1512,11 @@ def run_action(home, request, forge=None):
     digest = preview_hash(preview)
     confirm = request.get('confirm')
     if confirm is None:
-        return {'preview': preview, 'hash': digest}, False
+        return {'preview': preview, 'hash': digest}, ''
     if confirm != digest:
         raise ActionError('changed since the preview: look at it again')
-    return {'applied': True, 'done': apply(), 'summary': preview['summary']}, True
+    scope = 'forge' if preview.get('kind') in FORGE_WRITES else 'pm'
+    return {'applied': True, 'done': apply(), 'summary': preview['summary'], 'scope': scope}, scope
 
 
 # ---------------------------------------------------------------- clock
@@ -1455,6 +1553,170 @@ def run_clock(home, request, logs=None):
     except timelog.TimelogError as error:
         raise ActionError(str(error)) from None
     return clock_state(home, logs=logs)
+
+
+# ---------------------------------------------------------------- close the day
+
+TIMESHEET_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'timesheet.py')
+TIMESHEET_TIMEOUT = 60
+
+
+def run_timesheet_cli(argv):
+    """Runs server/timesheet.py as /pm-log does; returns (exit code, stdout)."""
+    done = subprocess.run([sys.executable, TIMESHEET_SCRIPT, *argv], capture_output=True, text=True, timeout=TIMESHEET_TIMEOUT)
+    return done.returncode, done.stdout
+
+
+def run_timesheet(home, request, logs=None, run=run_timesheet_cli):
+    """`{op, project, date, hash?, replace?, login?}`: the day's time of a project from the time log, as /pm-log closes it.
+
+    `show` drafts the timesheet lines with their hash and writes nothing; `write` writes them only while the draft keeps that
+    hash; `push` adds the day's issue lines to their tracked times on Forgejo. The time log is read in `logs` (the real home
+    of a desk of its own). Returns the answer and what changed: '' for show, 'pm' once the timesheet was written.
+    """
+    if not isinstance(request, dict):
+        raise ActionError('not a timesheet request')
+    op, day, login = request.get('op'), request.get('date'), request.get('login')
+    if op not in ('show', 'write', 'push'):
+        raise ActionError('op must be show, write or push')
+    if not isinstance(day, str) or not DAY.match(day):
+        raise ActionError('the day is yyyy-mm-dd')
+    root = project_root(home, request.get('project'))
+    if not os.path.isdir(os.path.join(root, '.pm')):
+        raise ActionError('the checkout has no .pm/: the project is read-only until it does')
+    argv = [op, '--project', root, '--date', day, '--home', logs or home]
+    if login is not None:
+        if not isinstance(login, str):
+            raise ActionError('a login is a text')
+        argv += ['--login', login]
+    if op == 'write':
+        digest = request.get('hash')
+        if not isinstance(digest, str) or not re.match(r'^[0-9a-f]{64}$', digest):
+            raise ActionError('write needs the hash of the draft shown')
+        argv += ['--hash', digest] + (['--replace'] if request.get('replace') is True else [])
+    code, stdout = run(argv)
+    try:
+        answer = json.loads(stdout)
+    except ValueError:
+        raise ActionError(f'the timesheet helper answered no JSON (exit {code})') from None
+    if code != 0 or 'error' in answer:
+        raise ActionError(answer.get('error') or f'the timesheet helper failed (exit {code})')
+    return answer, '' if op == 'show' else 'pm'
+
+
+# ---------------------------------------------------------------- commit .pm/
+
+GIT_TIMEOUT = 60
+MAX_DIFF = 200 * 1024
+MAX_MESSAGE = 2000
+# What a changed file under .pm/ is called in a generated commit message, by its path.
+PM_NAMES = ((re.compile(r'^\.pm/registers/daily-log\.yaml$'), 'the daily log'), (re.compile(r'^\.pm/timesheets/'), 'the timesheet'),
+            (re.compile(r'^\.pm/registers/risks\.yaml$'), 'the risk register'), (re.compile(r'^\.pm/registers/issues\.yaml$'), 'the problems'),
+            (re.compile(r'^\.pm/registers/commit-notes\.yaml$'), 'the commit notes'), (re.compile(r'^\.pm/registers/'), 'the registers'),
+            (re.compile(r'^\.pm/work-packages/(WP-\d+)\.md$'), None), (re.compile(r'^\.pm/reports/'), 'a report'),
+            (re.compile(r'^\.pm/digests/'), 'a digest'), (re.compile(r'^\.pm/project\.yaml$'), 'project.yaml'))
+
+
+def git(root, *args, timeout=GIT_TIMEOUT):
+    """Runs git in the project; its stdout, or ActionError with what git said."""
+    try:
+        done = subprocess.run(['git', '-C', root, *args], capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise ActionError(f'git {args[0]}: {error}') from None
+    if done.returncode != 0:
+        raise ActionError(f'git {args[0]}: ' + (done.stderr.strip() or done.stdout.strip() or f'exit {done.returncode}'))
+    return done.stdout
+
+
+def pm_message(files):
+    """A commit message naming what changed under .pm/: `chore(pm): update the daily log, WP-05 and the timesheet`."""
+    names = []
+    for path in files:
+        name = next((m.group(1) if label is None else label for pattern, label in PM_NAMES for m in [pattern.match(path)] if m), 'the project files')
+        if name not in names:
+            names.append(name)
+    listed = names[0] if len(names) == 1 else ', '.join(names[:-1]) + ' and ' + names[-1]
+    return f'chore(pm): update {listed}'
+
+
+def default_branch(root):
+    """The branch origin/HEAD names; where it is unset (a remote repointed by hand), main or master when one exists; else ''."""
+    try:
+        return git(root, 'rev-parse', '--abbrev-ref', 'origin/HEAD').strip().split('/', 1)[-1]
+    except ActionError:
+        pass
+    for name in ('main', 'master'):
+        for ref in (f'refs/heads/{name}', f'refs/remotes/origin/{name}'):
+            try:
+                git(root, 'rev-parse', '--verify', '--quiet', ref)
+                return name
+            except ActionError:
+                continue
+    return ''
+
+
+def pm_changes(root):
+    """The changes under .pm/ against HEAD: the files with their status, the branch, the default branch and the diff."""
+    if not os.path.isdir(os.path.join(root, '.pm')):
+        raise ActionError('the checkout has no .pm/: the project is read-only until it does')
+    branch = git(root, 'rev-parse', '--abbrev-ref', 'HEAD').strip()
+    if branch == 'HEAD':
+        raise ActionError('the checkout is on no branch (detached HEAD): commit from a branch')
+    default = default_branch(root)
+    status = [line for line in git(root, 'status', '--porcelain', '--untracked-files=all', '--', '.pm').splitlines() if line.strip()]
+    # A rename reads `R  old -> new`: the file is the new path.
+    files = sorted(({'status': line[:2].strip() or '?', 'path': line[3:].split(' -> ')[-1].strip().strip('"')} for line in status), key=lambda f: f['path'])
+    if not files:
+        raise ActionError('nothing to commit in .pm/')
+    diff = git(root, 'diff', 'HEAD', '--', '.pm')
+    for f in files:
+        if f['status'] == '??':
+            path = os.path.join(root, f['path'])
+            text = read_text(path) if os.path.getsize(path) <= MAX_DIFF else ''
+            diff += f"--- /dev/null\n+++ b/{f['path']}\n" + ''.join('+' + line for line in text.splitlines(keepends=True))
+    if diff and not diff.endswith('\n'):
+        diff += '\n'
+    return {'branch': branch, 'default': default, 'files': files, 'diff': diff[:MAX_DIFF], 'isCut': len(diff) > MAX_DIFF}
+
+
+def run_commit(home, request):
+    """`{op, project, hash?, message?}`: commit the project's .pm/ changes, and only those, from the desk.
+
+    `show` previews the branch, the files and the diff with a generated message and the preview's hash; `commit` stages and
+    commits .pm/ alone (other staged changes stay staged) only while the changes keep that hash; `push` pushes the branch,
+    on its own confirm. Returns the answer and '' (a commit changes no file the desk reads).
+    """
+    if not isinstance(request, dict):
+        raise ActionError('not a commit request')
+    op = request.get('op')
+    if op not in ('show', 'commit', 'push'):
+        raise ActionError('op must be show, commit or push')
+    root = project_root(home, request.get('project'))
+    if op == 'push':
+        branch = git(root, 'rev-parse', '--abbrev-ref', 'HEAD').strip()
+        if branch == 'HEAD':
+            raise ActionError('the checkout is on no branch (detached HEAD)')
+        try:
+            git(root, 'rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}')
+            git(root, 'push')
+        except ActionError as error:
+            if 'no upstream' not in str(error):
+                raise
+            git(root, 'push', '-u', 'origin', branch)
+        return {'pushed': branch}, ''
+    changes = pm_changes(root)
+    digest = preview_hash(changes)
+    if op == 'show':
+        return {**changes, 'message': pm_message([f['path'] for f in changes['files']]), 'hash': digest}, ''
+    if request.get('hash') != digest:
+        raise ActionError('.pm/ changed since the preview: look at it again')
+    message = request.get('message')
+    if not isinstance(message, str) or not message.strip() or len(message) > MAX_MESSAGE:
+        raise ActionError(f'the commit needs a message of at most {MAX_MESSAGE} characters')
+    git(root, 'add', '-A', '--', '.pm')
+    git(root, 'commit', '--only', '-m', message.strip(), '--', '.pm')
+    sha = git(root, 'rev-parse', '--short', 'HEAD').strip()
+    return {'sha': sha, 'branch': changes['branch'], 'files': len(changes['files'])}, ''
 
 
 # ---------------------------------------------------------------- draft with Claude
@@ -1699,7 +1961,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.refuse(403, 'token')
         if (self.headers.get('Content-Type') or '').split(';')[0].strip() != 'application/json':
             return self.refuse(415, 'json only')
-        if self.path not in ('/action', '/open', '/clock', '/draft'):
+        if self.path not in ('/action', '/open', '/clock', '/draft', '/timesheet', '/commit'):
             return self.refuse(404, 'not found')
         length = int(self.headers.get('Content-Length') or 0)
         if length <= 0 or length > MAX_BODY:
@@ -1715,14 +1977,19 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == '/draft':
                 return self.answer(200, run_draft(self.server.home, request, self.server.draft_model))
             with self.server.lock:
-                result, changed = run_action(self.server.home, request)
+                if self.path == '/timesheet':
+                    result, changed = run_timesheet(self.server.home, request, self.server.logs)
+                elif self.path == '/commit':
+                    result, changed = run_commit(self.server.home, request)
+                else:
+                    result, changed = run_action(self.server.home, request)
         except ActionError as error:
             return self.refuse(409, str(error))
         except (ValueError, OSError, subprocess.SubprocessError) as error:
             return self.refuse(500, f'{type(error).__name__}: {error}')
         if changed:
-            mark_changed(self.server.home, request['project'])
-            print('changed ' + request['project'], flush=True)
+            mark_changed(self.server.home, request['project'], changed)
+            print(f"changed {changed} {request['project']}", flush=True)
         return self.answer(200, result)
 
 
@@ -1746,13 +2013,24 @@ def write_info(home, server):
     os.replace(path + '.tmp', path)
 
 
-def mark_changed(home, project):
-    """Stamps the last write, `{ at, project }` with `at` in epoch ms: a session whose read is older reads the forge again."""
+def mark_changed(home, project, scope='forge'):
+    """Stamps the last write, `{ at, project, scope, forgeAt }` with times in epoch ms; `forgeAt` keeps, per project, its last
+    write to the forge: a session whose read is older reads that project's forge again, and only .pm/ for the others."""
     folder = os.path.join(home, DESK_DIR)
     os.makedirs(folder, exist_ok=True)
     path = os.path.join(folder, CHANGED_FILE)
+    at = int(time.time() * 1000)
+    try:
+        with open(path) as handle:
+            forge_at = json.load(handle).get('forgeAt') or {}
+    except (OSError, ValueError, AttributeError):
+        forge_at = {}
+    if not isinstance(forge_at, dict):
+        forge_at = {}
+    if scope == 'forge':
+        forge_at[project] = at
     with open(path + '.tmp', 'w') as handle:
-        json.dump({'at': int(time.time() * 1000), 'project': project}, handle)
+        json.dump({'at': at, 'project': project, 'scope': scope, 'forgeAt': forge_at}, handle)
     os.replace(path + '.tmp', path)
 
 

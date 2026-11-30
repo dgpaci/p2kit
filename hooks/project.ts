@@ -1048,8 +1048,14 @@ async function addFlow($: EngineInterface, project: Project, isForced: boolean, 
   return { ...project, flow, errors: [...project.errors, ...reads.flatMap(read => read.errors)] }
 }
 
+/**
+ * What a read takes past the forge caches: `true` everything (the Refresh button), `{ paths }` the forge state and the open
+ * items of those projects only, never the flow (after a desk write to their forge), `false` nothing.
+ */
+export type Forced = boolean | { paths: string[] }
+
 /** Every registered project, read afresh; registry problems come back as errors. */
-export async function loadProjects($: EngineInterface, isForced = false): Promise<{ projects: Project[]; errors: string[] }> {
+export async function loadProjects($: EngineInterface, forced: Forced = false): Promise<{ projects: Project[]; errors: string[] }> {
   const home = (await $.env.get('HOME')) ?? ''
   const registry = `${home}/${REGISTRY_PATH}`
   if (!(await $.fs.exists(registry))) return { projects: [], errors: [] }
@@ -1065,9 +1071,10 @@ export async function loadProjects($: EngineInterface, isForced = false): Promis
       try {
         const built = buildProject(await readProjectFiles($, path, pmBranch), today)
         const targets = getTargets($, built, path)
+        const isForced = forced === true || (typeof forced === 'object' && forced.paths.includes(path))
         const project = await addForgeState($, built, isForced, targets)
         // The open and the closed items are read side by side; the flow's own errors follow the repo's.
-        const [repo, flowed] = await Promise.all([addRepoState($, project, isForced, targets), addFlow($, project, isForced, targets)])
+        const [repo, flowed] = await Promise.all([addRepoState($, project, isForced, targets), addFlow($, project, forced === true, targets)])
         return { ...repo, flow: flowed.flow, errors: [...repo.errors, ...flowed.errors.slice(project.errors.length)] }
       } catch (error) {
         const empty = buildProject({ path, products: [], workPackages: [] }, today)

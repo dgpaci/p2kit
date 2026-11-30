@@ -4,7 +4,7 @@ import { getMilestonePackage } from './milestones'
 import { getWorkThemes } from './project'
 import type { Project } from '../types'
 
-// The page reloads itself to pick up the file the next refresh writes.
+// The page reads the desk the next refresh writes and redraws itself on it.
 const RELOAD_MS = 60 * 1000
 
 /** The open blocker notes of a project — linked commits, unlinked notes, notes of no work theme — as `{ wp, sha, text }`. */
@@ -382,11 +382,118 @@ function clockBar() {
   time.dataset.start = clock.start
   return el('div', { className: 'clock on' }, time, el('span', { textContent: clockLabel(clock) }), el('button', { textContent: 'Switch…', onclick: clockDialog }), el('button', { textContent: 'Stop', onclick: stopClock }))
 }
+// Close the day: the project's time of a day from the local time log, drafted by the helper as /pm-log drafts it
+// (server/timesheet.py), and written to the PM's timesheet in .pm/ only on Write; on Forgejo the issue lines then go to the
+// issues' tracked times on a second, separate confirm. Time the clock missed is recorded with /pm-log. Nothing is committed.
+const closeDayButton = p => canWrite(p) ? el('button', { textContent: 'Close the day…', title: "write the day's time on this project to your timesheet", onclick: () => closeDayDialog(p, localDay()) }) : null
+async function closeDayDialog(p, day) {
+  const date = el('input', { type: 'date', value: day, max: localDay(), onchange: () => { if (date.value) closeDayDialog(p, date.value) } })
+  const head = el('div', { className: 'dialog-row' }, el('span', { className: 'dim', textContent: 'Day' }), date)
+  const box = openDialog('Close the day', head, el('p', { className: 'dim', textContent: 'Reading the time log…' }))
+  let draft
+  try { draft = await post({ op: 'show', project: p.path, date: day }, '/timesheet') } catch (error) { return failed(box, 'Close the day', error) }
+  const title = el('h3', { textContent: 'Close ' + day + ' on ' + p.name })
+  if (!draft.lines.length) return fill(box, title, head, el('p', { className: 'dim', textContent: 'No time logged on ' + day + ' for this project.' }), buttons(closeButton()))
+  const total = draft.lines.reduce((sum, line) => sum + line.minutes, 0)
+  const write = async () => {
+    fill(box, title, el('p', { className: 'dim', textContent: 'Writing…' }))
+    const before = await snapshotTime()
+    let done
+    try { done = await post({ op: 'write', project: p.path, date: day, hash: draft.hash, replace: draft.existing.length > 0 }, '/timesheet') } catch (error) { return failed(box, 'Not written', error) }
+    const send = async () => {
+      fill(box, title, el('p', { className: 'dim', textContent: 'Sending to Forgejo…' }))
+      let sent
+      try { sent = await post({ op: 'push', project: p.path, date: day }, '/timesheet') } catch (error) { return failed(box, 'Not sent', error) }
+      fill(box, title, el('p', { className: 'ok', textContent: sent.sent.length ? 'Sent: ' + sent.sent.map(x => x.ref + ' ' + minutesText(x.minutes)).join(', ') : 'Nothing left to send.' }), buttons(closeButton()))
+    }
+    fill(box, title, el('p', { className: 'ok', textContent: done.written + ' lines written to ' + done.file + (done.replaced ? ', replacing ' + done.replaced : '') + '. Nothing is committed.' }),
+      draft.forge === 'forgejo' ? el('p', { textContent: 'Send the issue lines to their tracked times on Forgejo? They cannot be taken back from the desk.' }) : null,
+      buttons(closeButton(), draft.forge === 'forgejo' ? el('button', { className: 'primary', textContent: 'Send to Forgejo', onclick: send }) : null))
+    if (await awaitDesk(before)) await redrawFresh(true)
+  }
+  fill(box, title, head,
+    tableOf(['Issue', 'Work package', 'Kind', 'Time'], draft.lines.map(line => [line.ref || 'the project', line.wp || '—', line.kind, minutesText(line.minutes)])),
+    el('p', {}, el('strong', { textContent: 'Total ' + minutesText(total) }), el('span', { className: 'dim mono', textContent: ' → ' + draft.file })),
+    // The overlaps as a count: the time declared, then the time on an issue, kept first; each one in the tooltip.
+    draft.overlaps.length ? el('p', { className: 'dim', title: draft.overlaps.map(o => o.from.slice(11, 16) + '–' + o.to.slice(11, 16) + ' ' + o.kept + ' kept over ' + o.dropped.join(', ')).join('\\n'),
+      textContent: draft.overlaps.length + ' overlap' + (draft.overlaps.length > 1 ? 's' : '') + ' with other time resolved, as /pm-log resolves them' }) : null,
+    draft.errors.length ? el('p', { className: 'warn', textContent: draft.errors.length + ' unreadable line(s) of the time log left out' }) : null,
+    draft.existing.length ? el('p', { className: 'warn', textContent: day + ' is already in the timesheet: writing replaces its ' + draft.existing.length + ' line(s).' }) : null,
+    draft.clockRunning ? el('p', { className: 'warn', textContent: 'The clock is running on this project and still adds time to ' + day + ': stop or switch it first.' }) : null,
+    buttons(closeButton('Cancel'), draft.clockRunning ? null : el('button', { className: 'primary', textContent: draft.existing.length ? 'Replace the day' : 'Write', onclick: write })))
+}
+// Commit .pm/: the project's changes under .pm/, and only those, committed by the helper on its branch with an editable
+// message, under the hash of the diff shown; other staged changes stay staged. Push is a second, separate confirm.
+const commitButton = p => canWrite(p) ? el('button', { textContent: 'Commit .pm/…', title: "commit this project's .pm/ changes, and only those", onclick: () => commitDialog(p) }) : null
+const diffLines = text => text.split('\\n').filter(Boolean).slice(0, 400).map(line => el('div', { className: /^\\+(?!\\+\\+)/.test(line) ? 'add' : /^-(?!--)/.test(line) ? 'del' : 'dim', textContent: line }))
+async function commitDialog(p) {
+  const box = openDialog('Commit .pm/', el('p', { className: 'dim', textContent: 'Reading the changes…' }))
+  let shown
+  try { shown = await post({ op: 'show', project: p.path }, '/commit') } catch (error) { return failed(box, 'Commit .pm/', error) }
+  const title = el('h3', { textContent: 'Commit .pm/ of ' + p.name + ' on ' + shown.branch })
+  const offDefault = shown.default && shown.branch !== shown.default
+  const message = el('textarea', { rows: 3, value: shown.message, style: 'width:100%' })
+  const push = async () => {
+    fill(box, title, el('p', { className: 'dim', textContent: 'Pushing ' + shown.branch + '…' }))
+    let pushed
+    try { pushed = await post({ op: 'push', project: p.path }, '/commit') } catch (error) { return failed(box, 'Not pushed', error) }
+    fill(box, title, el('p', { className: 'ok', textContent: pushed.pushed + ' pushed.' }), buttons(closeButton()))
+  }
+  const commit = async () => {
+    fill(box, title, el('p', { className: 'dim', textContent: 'Committing…' }))
+    let done
+    try { done = await post({ op: 'commit', project: p.path, hash: shown.hash, message: message.value }, '/commit') } catch (error) { return failed(box, 'Not committed', error) }
+    fill(box, title, el('p', { className: 'ok', textContent: 'Committed ' + done.sha + ' on ' + done.branch + ': ' + done.files + ' file' + (done.files > 1 ? 's' : '') + ' of .pm/. Nothing is pushed.' }),
+      el('p', { textContent: 'Push ' + done.branch + ' to its remote?' + (offDefault ? ' It is not ' + shown.default + '.' : '') }),
+      buttons(closeButton(), el('button', { className: 'primary', textContent: 'Push', onclick: push })))
+  }
+  fill(box, title,
+    offDefault ? el('p', { className: 'warn', textContent: 'The checkout is on ' + shown.branch + ', not ' + shown.default + ': the commit goes to ' + shown.branch + '.' }) : null,
+    el('div', {}, ...shown.files.map(f => el('div', { className: 'mono', textContent: f.status + ' ' + f.path }))),
+    el('div', { className: 'diff mono' }, ...diffLines(shown.diff)),
+    shown.isCut ? el('p', { className: 'dim', textContent: 'The diff is cut here: it is longer than the desk shows.' }) : null,
+    el('p', { className: 'dim', textContent: 'Only .pm/ is committed; any other staged change stays staged.' }),
+    message,
+    buttons(closeButton('Cancel'), el('button', { className: 'primary', textContent: 'Commit', onclick: commit })))
+}
 // The running time ticks in place: a redraw would drop what the user is doing on the page.
 setInterval(() => document.querySelectorAll('.clock-time').forEach(n => { n.textContent = '⏱ ' + elapsed(n.dataset.start) }), 15 * 1000)
 const timeFact = p => p.time ? el('span', { title: Object.entries(p.time.byKind).map(([k, h]) => k + ' ' + h + 'h').join(' · ') + ' — ' + p.time.people.join(', '), textContent: 'time ' + p.time.hours + 'h' }) : null
 const todayFact = p => today[p.path] ? el('span', { title: 'logged today, not yet in the timesheet', textContent: 'today ' + minutesText(today[p.path]) }) : null
 const snapshotTime = () => fetch('/desk.json', { cache: 'no-store' }).then(r => r.json()).then(s => s.refreshedAt).catch(() => '')
+// The desk as the session last wrote it, read from the helper without leaving the page: its data, the helper's own script
+// (a helper started again carries a new token) and whether the page's code is still this one; null when it cannot be read.
+const codeOf = doc => { const list = [...doc.scripts]; return list.length ? list[list.length - 1].textContent : '' }
+async function fetchDesk() {
+  try {
+    const page = new DOMParser().parseFromString(await (await fetch('/', { cache: 'no-store' })).text(), 'text/html')
+    const fresh = JSON.parse(page.getElementById('data').textContent)
+    const inject = [...page.scripts].find(n => n.textContent.startsWith('window.P2KIT_SERVER = '))
+    return { data: fresh, server: inject ? JSON.parse(inject.textContent.slice('window.P2KIT_SERVER = '.length)) : null, isNewCode: codeOf(page) !== codeOf(document) }
+  } catch (error) {
+    return null
+  }
+}
+// Redraws the page on the desk written since it was drawn, in place: the route, the tab, the filters and the selections
+// stay. Opened from disk the page reloads instead; with orReload, so it does when the helper does not answer. True once redrawn.
+async function redrawFresh(orReload) {
+  const desk = server ? await fetchDesk() : null
+  if (!desk) {
+    if (!server || orReload) location.reload()
+    return false
+  }
+  // A new version of the desk's code needs the page loaded again; a helper started again serves the same desk with a new
+  // token, which the page takes even when nothing else changed.
+  if (desk.isNewCode) {
+    location.reload()
+    return false
+  }
+  if (desk.server) Object.assign(server, desk.server)
+  if (desk.data.refreshedAt === data.refreshedAt) return false
+  Object.assign(data, desk.data)
+  draw()
+  return true
+}
 function closeDialog() {
   const open = document.getElementById('dialog')
   if (open) open.remove()
@@ -448,6 +555,16 @@ function previewOf(preview, extra) {
     el('p', { className: 'dim', textContent: 'Read on ' + preview.forge + ': nothing is written there' }),
     el('p', {}, el('strong', { textContent: preview.item.ref + ' ' }), preview.item.title, preview.item.state === 'open' ? null : el('span', { className: 'warn', textContent: ' (' + preview.item.state + ')' })),
     ...fileChanges(preview)]
+  if (preview.kind === 'wp-attach-items' || preview.kind === 'wp-attach-milestone') {
+    const m = preview.milestone
+    return [
+      el('p', { className: 'dim', textContent: preview.kind === 'wp-attach-items' ? 'Read on ' + preview.forge + ': nothing is written there' : 'On ' + preview.forge }),
+      m ? el('p', {}, el('strong', { textContent: (m.action === 'create' ? 'Create' : 'Reuse') + ' milestone ' }), m.title, m.closed ? el('span', { className: 'warn', textContent: ' (closed)' }) : null) : null,
+      el('div', {}, el('h3', { textContent: 'Items' }), ...preview.items.map(i => el('div', {}, el('strong', { textContent: i.ref + ' ' }), i.title,
+        i.before ? el('span', { className: 'dim', textContent: ' · from ' + i.before }) : null))),
+      preview.skipped.length ? el('div', {}, el('h3', { textContent: 'Left out' }), ...preview.skipped.map(i => el('div', { className: 'dim', textContent: i.ref + ' · ' + i.reason }))) : null,
+      ...(preview.kind === 'wp-attach-items' ? fileChanges(preview) : preview.link ? fileChanges({ file: preview.link.file, changes: [preview.link.change] }) : [])]
+  }
   if (preview.kind === 'package-items') return [
     el('p', { className: 'dim', textContent: 'Read on ' + preview.forge + ': nothing is written there' }),
     el('div', {}, el('h3', { textContent: 'Items' }), ...preview.items.map(i => el('div', { textContent: i.ref + ' ' + i.title }))),
@@ -489,12 +606,18 @@ async function apply(p, request, hash, extra, box) {
   try { result = await post(Object.assign({ project: p.path }, request, extra, { confirm: hash })) } catch (error) { return failed(box, 'Not applied', error) }
   fill(box, el('h3', { textContent: result.summary }), el('p', { className: 'ok', textContent: 'Done: ' + result.done.join(', ') }),
     el('p', { className: 'dim', textContent: 'Nothing is committed. Reading the desk again…' }))
+  if (!(await awaitDesk(before))) return box.append(el('p', { className: 'dim', textContent: 'The desk is not read again yet: reload the page later.' }), buttons(closeButton()))
+  await redrawFresh(true)
+  closeDialog()
+}
+// Waits, up to 90 s, for the session to write the desk again after a write, past the snapshot time before; true once it has.
+async function awaitDesk(before) {
   for (let i = 0; i < 60; i++) {
     await new Promise(r => setTimeout(r, 1500))
     const now = await snapshotTime()
-    if (now && now !== before) return location.reload()
+    if (now && now !== before) return true
   }
-  box.append(el('p', { className: 'dim', textContent: 'The desk is not read again yet: reload the page later.' }), buttons(closeButton()))
+  return false
 }
 // Archive a completed work package; completing one is the Board's decision, which the PM confirms.
 function statusAction(p, w) {
@@ -552,6 +675,18 @@ function assignManyControl(p, numbers) {
   const pick = el('select', { className: 'assign', title: 'assign or unassign a team member on the selected items',
     onchange: () => { const [op, login] = pick.value.split(':'); pick.value = ''; if (login) act(p, { kind: 'assign-many', numbers, login, op }) } },
     el('option', { value: '', textContent: 'Assign to…' }), group('add', 'Assign'), group('remove', 'Unassign'))
+  return pick
+}
+// The selected items attached to a work package of the current stage in one preview: into its items: on a cross-repo project,
+// else into its milestone (created after its title when it has none). Only with the helper.
+const attachTargets = p => p.workPackages.filter(w => w.stage === p.stage.current && !['completed', 'archived', 'cancelled'].includes(w.status) && (isCrossRepo(p) || w.title || (w.delivery && w.delivery.milestone)))
+function attachManyControl(p, numbers) {
+  if (!canWrite(p)) return null
+  const targets = attachTargets(p)
+  if (!targets.length) return null
+  const pick = el('select', { className: 'assign', title: isCrossRepo(p) ? "add the selected items to a work package's items:" : "put the selected items into a work package's milestone",
+    onchange: () => { const wp = pick.value; pick.value = ''; if (wp) act(p, { kind: 'wp-attach', wp, numbers }) } },
+    el('option', { value: '', textContent: 'Attach to…' }), ...targets.map(w => el('option', { value: w.id, textContent: w.id + ' ' + w.title })))
   return pick
 }
 function packageDialog(p, refs) {
@@ -1050,6 +1185,9 @@ const pickedItems = new Map()
 let pickedItemsFor = ''
 function itemPicks(p) {
   if (pickedItemsFor !== p.path) { pickedItems.clear(); pickedItemsFor = p.path }
+  // An item closed or gone since it was picked leaves the selection when the page redraws on the new desk.
+  const open = new Set([...p.forgeIssues.map(i => 'i' + refOf(i)), ...p.forgePulls.map(x => 'p' + refOf(x))])
+  for (const key of [...pickedItems.keys()]) if (!open.has(key)) pickedItems.delete(key)
   return {
     cell: (key, ref) => el('td', { className: 'sel-col' }, el('input', { type: 'checkbox', checked: pickedItems.has(key),
       onchange: () => { pickedItems.has(key) ? pickedItems.delete(key) : pickedItems.set(key, ref); draw() } })),
@@ -1072,7 +1210,7 @@ function team(p) {
   const assignable = canAssign(p)
   const selectionBar = !assignable ? null : sel.refs.length
     ? el('div', { className: 'activity-bar' }, el('strong', { textContent: sel.refs.length + ' selected' }), el('span', { className: 'refs', textContent: sel.refs.join(' ') }),
-        assignManyControl(p, sel.numbers()), sel.clear)
+        assignManyControl(p, sel.numbers()), attachManyControl(p, sel.numbers()), sel.clear)
     : el('div', { className: 'activity-bar idle dim', textContent: 'Check issues or pull requests to assign or unassign them.' })
   return el('div', {},
     // The roles on top, one chip each with its people; each person's card below names their own roles.
@@ -1132,7 +1270,7 @@ function activity(p) {
     ? el('div', { className: 'activity-bar' }, el('strong', { textContent: refs.length + ' selected' }), el('span', { className: 'refs', textContent: refs.join(' ') }),
         server ? el('button', { className: 'btn-primary', textContent: '+ work package', onclick: () => packageDialog(p, refs) })
           : isCrossRepo(p) ? null : el('a', { className: 'btn btn-primary', href: packageLink(p, refs), textContent: '+ work package' }),
-        assignManyControl(p, sel.numbers()), sel.clear,
+        assignManyControl(p, sel.numbers()), attachManyControl(p, sel.numbers()), sel.clear,
         el('span', { className: 'dim hint', textContent: server ? (isCrossRepo(p) ? 'previews the work package naming them, then writes it on Confirm' : 'previews the milestone and the work package, then writes them on Confirm') : 'opens a Claude session on ' + p.name + ' with the pm-package skill: ' + refs.join(' ') }))
     : el('div', { className: 'activity-bar idle dim', textContent: 'Check issues or pull requests to group them into a work package or assign them.' })
 
@@ -1498,7 +1636,7 @@ function form(p, sub) {
       el('div', {}, el('h2', {}, dot(p.light), ' ', p.name, ' ', el('span', { className: 'dim', textContent: p.code })),
         el('div', { className: 'dim' }, stageOf(p) + ' · ' + (p.status || 'no status') + ' · profile ' + p.profile + ' · ', fileLink(p.path, p.path))),
       p.pmRef ? el('p', { className: 'warn', textContent: '.pm/ read from ' + p.pmRef + ' — the checkout has no .pm/, so the desk is read-only until it does' }) : null,
-      el('div', { className: 'head-side' }, clockBar(), sessionLink(p))),
+      el('div', { className: 'head-side' }, clockBar(), closeDayButton(p), commitButton(p), sessionLink(p))),
     ...p.errors.map(e => el('p', { className: 'err', textContent: e })),
     el('div', { className: 'themebar' }, el('span', { className: 'label', textContent: 'Work themes' }),
       ...(p.themes.length ? p.themes.map(w => el('button', { className: 'theme-chip' + (theme && theme.id === w.id ? ' sel' : ''), onclick: () => go(p.path + '/theme/' + w.id) },
@@ -1525,7 +1663,8 @@ addEventListener('resize', () => { clearTimeout(tidyTimer); tidyTimer = setTimeo
 
 draw()
 readClock()
-// A reload would drop the picked issues and pull requests: it waits until nothing is picked.
-// An open dialog holds it too, and so does a drag in progress.
-setInterval(() => { if (dialogOpen || dragging) return; if (isLogFiltered()) return; if (!pickedItems.size && !pickedActions.size) location.reload() }, data.reloadMs)
+// The page redraws in place on the desk the session wrote, keeping the selections and the filters. An open dialog holds it,
+// and so do a drag in progress and a field being typed in, which a redraw would take the focus from.
+const isTyping = () => { const n = document.activeElement; return Boolean(n) && ['INPUT', 'TEXTAREA', 'SELECT'].includes(n.tagName) && n.type !== 'checkbox' }
+setInterval(() => { if (dialogOpen || dragging || isTyping()) return; void redrawFresh(false) }, data.reloadMs)
 `

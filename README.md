@@ -36,8 +36,8 @@ task's journey from assignment to merge.
   and actual effort in hours: the desk shows each one's deviation and the current stage's, which
   feeds an `effort` tolerance. The actual comes from the timesheets once there are any: a clock on
   the browser desk records your own time on a project, an issue or a meeting, kept on your machine
-  with the development sessions other tools log, until `/pm-log` writes the day to your timesheet
-  in `.pm/timesheets/` (and, on Forgejo, to the issues' tracked times). The Work packages tab groups them in Now, Next, Later and Not placed
+  with the development sessions other tools log, until `/pm-log` or the desk's *Close the day…* writes the day to your
+  timesheet in `.pm/timesheets/` (and, on Forgejo, to the issues' tracked times). The Work packages tab groups them in Now, Next, Later and Not placed
   (`/pm-roadmap`, or drag and drop in the browser page); in Documents, in the
   browser with the helper, a Markdown document opens rendered as a page styled like the desk; and
   Registers holds risks (with their response and Claude's verdict on it), approvals, problems (the PRINCE2 issue register),
@@ -46,9 +46,11 @@ task's journey from assignment to merge.
   The same desk is a local browser page, where
   checked issues and pull requests are grouped into a work package.
 - **Actions on the desk.** Archive or complete a work package, place it on the roadmap by drag and
-  drop, link it, close a note, package issues, attach an item to a work package, create an issue,
-  assign or unassign checked items, give checked Daily Log actions an owner, add a Daily Log entry, a problem or a risk: each
-  shows the change and writes it on Confirm, without opening a session; text — reports, digests, presentations — is still
+  drop, link it, close a note, package issues, attach an item — or all the checked ones — to a work package, create an issue,
+  assign or unassign checked items, give checked Daily Log actions an owner, add a Daily Log entry, a problem or a risk, close
+  the day's time, commit the project's `.pm/` changes (only those; push on a second confirm): each
+  shows the change and writes it on Confirm, without opening a session. After a write the page redraws in place within
+  seconds, keeping its tab, filters and selections: only a write to the forge reads that project's forge again; text — reports, digests, presentations — is still
   drafted in a session with its skill. Small buttons next to what they act on (*+ log*, *+ problem*, *+ risk*, *+ iteration*,
   *+ document*, *+ report*, a lane's *+ issue*) open a dialog whose *Open in Claude* starts that session with the fields typed.
   In *+ issue*, *+ risk*, *+ problem* and *+ log*, **Draft with Claude** turns rough notes into the dialog's fields: the
