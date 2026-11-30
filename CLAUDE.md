@@ -77,9 +77,10 @@ allowed.
 - A session opened from Desktop (a deep link, a new chat) loads only the plugins in
   `CLAUDE_CODE_PLUGIN_DIRS` (`~/.claude/settings.json` → `env`): to try a skill that exists only in a
   worktree, add the worktree's path there, and put the repo's path back after the merge.
-- The browser page reloads itself every 60 s (`RELOAD_MS`), dropping any page-local state. State the
-  user builds over time (the Activity selection) holds the reload while it is set
-  (`if (!pickedItems.size) location.reload()`); a plain filter may reset.
+- The browser page never reloads on its own: every 60 s (`RELOAD_MS`) and after an action it reads `/` from the helper and
+  redraws in place (`hooks/board.ts:redrawFresh`), so page-local state (selections, filters) survives a redraw; it reloads only
+  when the served script differs from its own (a new version of the desk). After a write the helper prints
+  `changed <pm|forge> <path>`: only a forge write forces that project's forge read, never the flow (`hooks/register.tsx:reload`).
 - Forgejo's `pulls/<n>/reviews` lists every requested reviewer as a review with `state: REQUEST_REVIEW`
   and a date: a "first review" must skip it as well as `PENDING` (`hooks/flow.ts:getFirstReviewAt`).
 - `tests/team-forge.test.ts` and `tests/milestones-forge.test.ts` assert the exact set and count of forge
