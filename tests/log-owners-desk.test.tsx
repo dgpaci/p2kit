@@ -59,7 +59,7 @@ test('each person of the roles carries the open actions they own, with or withou
 
 test('the page assigns checked open actions to a person of the roles and lists them per person in the Team tab, in the page and the pane', async ($, on) => {
   // wf:contract: Page: with the helper, each open action of the Daily log has a checkbox; a bar over the list offers every person of
-  // wf:contract: the roles by name and "no owner", and previews a `log-owner` request; the reload waits while an action is checked.
+  // wf:contract: the roles by name and "no owner", and previews a `log-owner` request; the page redraws in place, keeping the checked actions.
   // wf:contract: Page and pane: the Team tab lists each person's open actions under their items, then "No team member" with the rest.
   const page = renderBoard({ projects: [buildProject({ path: '/t/owned', project: PROJECT, products: [], workPackages: [], dailyLog: LOG }, '2026-11-20')], refreshedAt: NOW, errors: [] })
   const script = page.slice(page.lastIndexOf('<script>') + 8, page.lastIndexOf('</script>'))
@@ -69,7 +69,7 @@ test('the page assigns checked open actions to a person of the roles and lists t
   expect(script).toContain("actionRows(m.actions || [], false, assignable && m.login && m.items.length, refStyle(p))")
   expect(script).toContain("el('strong', { textContent: 'No team member' })")
   expect(script).toContain("if (preview.kind === 'log-owner') return [...fileChanges(preview),")
-  expect(script).toContain('if (!pickedItems.size && !pickedActions.size) location.reload()')
+  expect(script).toContain('void redrawFresh(false)')
   expect(script).not.toContain('${')
 
   mock.store(on)

@@ -86,10 +86,10 @@ test('the browser page embeds the package link, the pull requests and the work p
   // Blocks in the order settled at the gate: Milestones, Pull requests, Issues.
   expect(script.indexOf("blockTitle('Milestones'")).toBeLessThan(script.indexOf("blockTitle('Pull requests'"))
   expect(script.indexOf("blockTitle('Pull requests'")).toBeLessThan(script.indexOf("blockTitle('Issues'"))
-  // The page's own reload would drop a selection in progress: it waits until nothing is picked.
-  expect(script).toContain('if (!pickedItems.size && !pickedActions.size) location.reload()')
-  // A drag in progress holds it too, and a drop only opens the preview: it never writes without Confirm.
-  expect(script).toContain('if (dialogOpen || dragging) return')
+  // The page redraws in place, so a selection in progress survives; a closed item leaves it.
+  expect(script).toContain('setInterval(() => { if (dialogOpen || dragging || isTyping()) return; void redrawFresh(false) }, data.reloadMs)')
+  expect(script).toContain('for (const key of [...pickedItems.keys()]) if (!open.has(key)) pickedItems.delete(key)')
+  // A drop only opens the preview: it never writes without Confirm.
   const drag = script.slice(script.indexOf('let dragging = null'), script.indexOf('const dragItem'))
   expect(drag).toContain('act(p, wanted)')
   expect(drag).not.toContain('post(')

@@ -4,7 +4,7 @@ import { getMilestonePackage } from './milestones'
 import { getWorkThemes } from './project'
 import type { Project } from '../types'
 
-// The page reloads itself to pick up the file the next refresh writes.
+// The page reads the desk the next refresh writes and redraws itself on it.
 const RELOAD_MS = 60 * 1000
 
 /** The open blocker notes of a project — linked commits, unlinked notes, notes of no work theme — as `{ wp, sha, text }`. */
@@ -387,6 +387,32 @@ setInterval(() => document.querySelectorAll('.clock-time').forEach(n => { n.text
 const timeFact = p => p.time ? el('span', { title: Object.entries(p.time.byKind).map(([k, h]) => k + ' ' + h + 'h').join(' · ') + ' — ' + p.time.people.join(', '), textContent: 'time ' + p.time.hours + 'h' }) : null
 const todayFact = p => today[p.path] ? el('span', { title: 'logged today, not yet in the timesheet', textContent: 'today ' + minutesText(today[p.path]) }) : null
 const snapshotTime = () => fetch('/desk.json', { cache: 'no-store' }).then(r => r.json()).then(s => s.refreshedAt).catch(() => '')
+// The desk as the session last wrote it, read from the helper without leaving the page: its data and the helper's own script
+// (a helper started again carries a new token); null when it cannot be read.
+async function fetchDesk() {
+  try {
+    const page = new DOMParser().parseFromString(await (await fetch('/', { cache: 'no-store' })).text(), 'text/html')
+    const fresh = JSON.parse(page.getElementById('data').textContent)
+    const inject = [...page.scripts].find(n => n.textContent.startsWith('window.P2KIT_SERVER = '))
+    return { data: fresh, server: inject ? JSON.parse(inject.textContent.slice('window.P2KIT_SERVER = '.length)) : null }
+  } catch (error) {
+    return null
+  }
+}
+// Redraws the page on the desk written since it was drawn, in place: the route, the tab, the filters and the selections
+// stay. Opened from disk the page reloads instead; with orReload, so it does when the helper does not answer. True once redrawn.
+async function redrawFresh(orReload) {
+  const desk = server ? await fetchDesk() : null
+  if (!desk) {
+    if (!server || orReload) location.reload()
+    return false
+  }
+  if (desk.data.refreshedAt === data.refreshedAt) return false
+  Object.assign(data, desk.data)
+  if (desk.server) Object.assign(server, desk.server)
+  draw()
+  return true
+}
 function closeDialog() {
   const open = document.getElementById('dialog')
   if (open) open.remove()
@@ -492,7 +518,10 @@ async function apply(p, request, hash, extra, box) {
   for (let i = 0; i < 60; i++) {
     await new Promise(r => setTimeout(r, 1500))
     const now = await snapshotTime()
-    if (now && now !== before) return location.reload()
+    if (now && now !== before) {
+      await redrawFresh(true)
+      return closeDialog()
+    }
   }
   box.append(el('p', { className: 'dim', textContent: 'The desk is not read again yet: reload the page later.' }), buttons(closeButton()))
 }
@@ -1050,6 +1079,9 @@ const pickedItems = new Map()
 let pickedItemsFor = ''
 function itemPicks(p) {
   if (pickedItemsFor !== p.path) { pickedItems.clear(); pickedItemsFor = p.path }
+  // An item closed or gone since it was picked leaves the selection when the page redraws on the new desk.
+  const open = new Set([...p.forgeIssues.map(i => 'i' + refOf(i)), ...p.forgePulls.map(x => 'p' + refOf(x))])
+  for (const key of [...pickedItems.keys()]) if (!open.has(key)) pickedItems.delete(key)
   return {
     cell: (key, ref) => el('td', { className: 'sel-col' }, el('input', { type: 'checkbox', checked: pickedItems.has(key),
       onchange: () => { pickedItems.has(key) ? pickedItems.delete(key) : pickedItems.set(key, ref); draw() } })),
@@ -1525,7 +1557,8 @@ addEventListener('resize', () => { clearTimeout(tidyTimer); tidyTimer = setTimeo
 
 draw()
 readClock()
-// A reload would drop the picked issues and pull requests: it waits until nothing is picked.
-// An open dialog holds it too, and so does a drag in progress.
-setInterval(() => { if (dialogOpen || dragging) return; if (isLogFiltered()) return; if (!pickedItems.size && !pickedActions.size) location.reload() }, data.reloadMs)
+// The page redraws in place on the desk the session wrote, keeping the selections and the filters. An open dialog holds it,
+// and so do a drag in progress and a field being typed in, which a redraw would take the focus from.
+const isTyping = () => { const n = document.activeElement; return Boolean(n) && ['INPUT', 'TEXTAREA', 'SELECT'].includes(n.tagName) && n.type !== 'checkbox' }
+setInterval(() => { if (dialogOpen || dragging || isTyping()) return; void redrawFresh(false) }, data.reloadMs)
 `
