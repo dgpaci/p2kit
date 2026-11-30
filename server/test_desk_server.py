@@ -8,6 +8,7 @@ import tempfile
 import threading
 import unittest
 import unittest.mock
+from datetime import timedelta
 
 import desk_server as ds
 
@@ -853,6 +854,43 @@ class CrossRepo(unittest.TestCase):
         self.assertEqual(result['done'], ['acme/app#9 created, assigned to Davide Paci', 'acme/app#9 in the items of WP-01'])
         self.assertIn(('POST', 'repos/acme/app/issues', {'title': 'Export', 'body': '', 'assignees': ['dgpaci']}), self.forges['acme/app'].calls)
         self.assertIn('items: [core#3, acme/app#9]\n', self.p.read('.pm/work-packages/WP-01.md'))
+
+
+class Timesheet(unittest.TestCase):
+    """Closing a day from the desk: server/timesheet.py run as /pm-log runs it, on the time log of the given home."""
+
+    def setUp(self):
+        self.p = Project()
+        self.day = ds.timelog.now().date().isoformat()
+        start = ds.timelog.parse_time(f'{self.day}T00:10')
+        ds.timelog.append_interval(self.p.home, {'start': ds.timelog.iso(start), 'end': ds.timelog.iso(start + timedelta(minutes=50)),
+                                                 'remote': None, 'ref': '#7', 'kind': 'dev', 'source': 'forge-desk', 'project': self.p.root})
+
+    def tearDown(self):
+        self.p.temp.cleanup()
+
+    def run_op(self, **request):
+        return ds.run_timesheet(self.p.home, {'project': self.p.root, 'date': self.day, 'login': 'pm', **request})
+
+    def test_show_drafts_and_writes_nothing_then_write_takes_the_drafts_hash(self):
+        draft, changed = self.run_op(op='show')
+        self.assertEqual(changed, '')
+        self.assertEqual([(line['ref'], line['kind'], line['minutes']) for line in draft['lines']], [('#7', 'dev', 50)])
+        self.assertFalse(os.path.exists(os.path.join(self.p.root, draft['file'])))
+        with self.assertRaisesRegex(ds.ActionError, 'the time log changed since the draft'):
+            self.run_op(op='write', hash='0' * 64)
+        written, changed = self.run_op(op='write', hash=draft['hash'])
+        self.assertEqual((written['written'], changed), (1, 'pm'))
+        self.assertIn(f"date: {self.day}, ref: '#7', kind: dev, minutes: 50", self.p.read(draft['file']))
+
+    def test_refused_requests(self):
+        cases = ((dict(op='delete'), 'op must be'), (dict(op='show', date='30/11'), 'yyyy-mm-dd'),
+                 (dict(op='write', hash='x'), 'needs the hash'), (dict(op='push'), 'only Forgejo tracks time'))
+        for request, message in cases:
+            with self.subTest(request=request), self.assertRaisesRegex(ds.ActionError, message):
+                self.run_op(**request)
+        with self.assertRaisesRegex(ds.ActionError, 'not in projects.yaml'):
+            ds.run_timesheet(self.p.home, {'op': 'show', 'project': '/elsewhere', 'date': self.day})
 
 
 class FakeClaude:

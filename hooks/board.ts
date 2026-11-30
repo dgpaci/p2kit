@@ -382,6 +382,46 @@ function clockBar() {
   time.dataset.start = clock.start
   return el('div', { className: 'clock on' }, time, el('span', { textContent: clockLabel(clock) }), el('button', { textContent: 'Switch…', onclick: clockDialog }), el('button', { textContent: 'Stop', onclick: stopClock }))
 }
+// Close the day: the project's time of a day from the local time log, drafted by the helper as /pm-log drafts it
+// (server/timesheet.py), and written to the PM's timesheet in .pm/ only on Write; on Forgejo the issue lines then go to the
+// issues' tracked times on a second, separate confirm. Time the clock missed is recorded with /pm-log. Nothing is committed.
+const closeDayButton = p => canWrite(p) ? el('button', { textContent: 'Close the day…', title: "write the day's time on this project to your timesheet", onclick: () => closeDayDialog(p, localDay()) }) : null
+async function closeDayDialog(p, day) {
+  const date = el('input', { type: 'date', value: day, max: localDay(), onchange: () => { if (date.value) closeDayDialog(p, date.value) } })
+  const head = el('div', { className: 'dialog-row' }, el('span', { className: 'dim', textContent: 'Day' }), date)
+  const box = openDialog('Close the day', head, el('p', { className: 'dim', textContent: 'Reading the time log…' }))
+  let draft
+  try { draft = await post({ op: 'show', project: p.path, date: day }, '/timesheet') } catch (error) { return failed(box, 'Close the day', error) }
+  const title = el('h3', { textContent: 'Close ' + day + ' on ' + p.name })
+  if (!draft.lines.length) return fill(box, title, head, el('p', { className: 'dim', textContent: 'No time logged on ' + day + ' for this project.' }), buttons(closeButton()))
+  const total = draft.lines.reduce((sum, line) => sum + line.minutes, 0)
+  const write = async () => {
+    fill(box, title, el('p', { className: 'dim', textContent: 'Writing…' }))
+    const before = await snapshotTime()
+    let done
+    try { done = await post({ op: 'write', project: p.path, date: day, hash: draft.hash, replace: draft.existing.length > 0 }, '/timesheet') } catch (error) { return failed(box, 'Not written', error) }
+    const send = async () => {
+      fill(box, title, el('p', { className: 'dim', textContent: 'Sending to Forgejo…' }))
+      let sent
+      try { sent = await post({ op: 'push', project: p.path, date: day }, '/timesheet') } catch (error) { return failed(box, 'Not sent', error) }
+      fill(box, title, el('p', { className: 'ok', textContent: sent.sent.length ? 'Sent: ' + sent.sent.map(x => x.ref + ' ' + minutesText(x.minutes)).join(', ') : 'Nothing left to send.' }), buttons(closeButton()))
+    }
+    fill(box, title, el('p', { className: 'ok', textContent: done.written + ' lines written to ' + done.file + (done.replaced ? ', replacing ' + done.replaced : '') + '. Nothing is committed.' }),
+      draft.forge === 'forgejo' ? el('p', { textContent: 'Send the issue lines to their tracked times on Forgejo? They cannot be taken back from the desk.' }) : null,
+      buttons(closeButton(), draft.forge === 'forgejo' ? el('button', { className: 'primary', textContent: 'Send to Forgejo', onclick: send }) : null))
+    if (await awaitDesk(before)) await redrawFresh(true)
+  }
+  fill(box, title, head,
+    tableOf(['Issue', 'Work package', 'Kind', 'Time'], draft.lines.map(line => [line.ref || 'the project', line.wp || '—', line.kind, minutesText(line.minutes)])),
+    el('p', {}, el('strong', { textContent: 'Total ' + minutesText(total) }), el('span', { className: 'dim mono', textContent: ' → ' + draft.file })),
+    // The overlaps as a count: the time declared, then the time on an issue, kept first; each one in the tooltip.
+    draft.overlaps.length ? el('p', { className: 'dim', title: draft.overlaps.map(o => o.from.slice(11, 16) + '–' + o.to.slice(11, 16) + ' ' + o.kept + ' kept over ' + o.dropped.join(', ')).join('\\n'),
+      textContent: draft.overlaps.length + ' overlap' + (draft.overlaps.length > 1 ? 's' : '') + ' with other time resolved, as /pm-log resolves them' }) : null,
+    draft.errors.length ? el('p', { className: 'warn', textContent: draft.errors.length + ' unreadable line(s) of the time log left out' }) : null,
+    draft.existing.length ? el('p', { className: 'warn', textContent: day + ' is already in the timesheet: writing replaces its ' + draft.existing.length + ' line(s).' }) : null,
+    draft.clockRunning ? el('p', { className: 'warn', textContent: 'The clock is running on this project and still adds time to ' + day + ': stop or switch it first.' }) : null,
+    buttons(closeButton('Cancel'), draft.clockRunning ? null : el('button', { className: 'primary', textContent: draft.existing.length ? 'Replace the day' : 'Write', onclick: write })))
+}
 // The running time ticks in place: a redraw would drop what the user is doing on the page.
 setInterval(() => document.querySelectorAll('.clock-time').forEach(n => { n.textContent = '⏱ ' + elapsed(n.dataset.start) }), 15 * 1000)
 const timeFact = p => p.time ? el('span', { title: Object.entries(p.time.byKind).map(([k, h]) => k + ' ' + h + 'h').join(' · ') + ' — ' + p.time.people.join(', '), textContent: 'time ' + p.time.hours + 'h' }) : null
@@ -532,15 +572,18 @@ async function apply(p, request, hash, extra, box) {
   try { result = await post(Object.assign({ project: p.path }, request, extra, { confirm: hash })) } catch (error) { return failed(box, 'Not applied', error) }
   fill(box, el('h3', { textContent: result.summary }), el('p', { className: 'ok', textContent: 'Done: ' + result.done.join(', ') }),
     el('p', { className: 'dim', textContent: 'Nothing is committed. Reading the desk again…' }))
+  if (!(await awaitDesk(before))) return box.append(el('p', { className: 'dim', textContent: 'The desk is not read again yet: reload the page later.' }), buttons(closeButton()))
+  await redrawFresh(true)
+  closeDialog()
+}
+// Waits, up to 90 s, for the session to write the desk again after a write, past the snapshot time before; true once it has.
+async function awaitDesk(before) {
   for (let i = 0; i < 60; i++) {
     await new Promise(r => setTimeout(r, 1500))
     const now = await snapshotTime()
-    if (now && now !== before) {
-      await redrawFresh(true)
-      return closeDialog()
-    }
+    if (now && now !== before) return true
   }
-  box.append(el('p', { className: 'dim', textContent: 'The desk is not read again yet: reload the page later.' }), buttons(closeButton()))
+  return false
 }
 // Archive a completed work package; completing one is the Board's decision, which the PM confirms.
 function statusAction(p, w) {
@@ -1559,7 +1602,7 @@ function form(p, sub) {
       el('div', {}, el('h2', {}, dot(p.light), ' ', p.name, ' ', el('span', { className: 'dim', textContent: p.code })),
         el('div', { className: 'dim' }, stageOf(p) + ' · ' + (p.status || 'no status') + ' · profile ' + p.profile + ' · ', fileLink(p.path, p.path))),
       p.pmRef ? el('p', { className: 'warn', textContent: '.pm/ read from ' + p.pmRef + ' — the checkout has no .pm/, so the desk is read-only until it does' }) : null,
-      el('div', { className: 'head-side' }, clockBar(), sessionLink(p))),
+      el('div', { className: 'head-side' }, clockBar(), closeDayButton(p), sessionLink(p))),
     ...p.errors.map(e => el('p', { className: 'err', textContent: e })),
     el('div', { className: 'themebar' }, el('span', { className: 'label', textContent: 'Work themes' }),
       ...(p.themes.length ? p.themes.map(w => el('button', { className: 'theme-chip' + (theme && theme.id === w.id ? ' sel' : ''), onclick: () => go(p.path + '/theme/' + w.id) },

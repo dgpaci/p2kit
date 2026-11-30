@@ -7,6 +7,8 @@ when the request carries that hash and the preview, computed again, still matche
 It edits files of the projects listed in ~/.config/p2kit/projects.yaml, never commits,
 and writes to a forge only through the CLI or token the user has already set up.
 GET /doc?path=<file> renders a project's Markdown document as an HTML page (server/doc_page.py).
+POST /timesheet {op, project, date} closes a day of the PM's time as /pm-log does, through server/timesheet.py: `show` drafts
+the timesheet lines, `write` writes them under the draft's hash, `push` sends the issue lines to Forgejo's tracked times.
 GET /clock answers the desk clock and today's logged minutes per project; POST /clock starts, switches or stops it
 (server/timelog.py): the PM's own time, written to the local time log, never to a project. --timelog-home keeps the
 clock and the time log in the real home when --home is a desk of its own (the dev desk).
@@ -1551,6 +1553,55 @@ def run_clock(home, request, logs=None):
     return clock_state(home, logs=logs)
 
 
+# ---------------------------------------------------------------- close the day
+
+TIMESHEET_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'timesheet.py')
+TIMESHEET_TIMEOUT = 60
+
+
+def run_timesheet_cli(argv):
+    """Runs server/timesheet.py as /pm-log does; returns (exit code, stdout)."""
+    done = subprocess.run([sys.executable, TIMESHEET_SCRIPT, *argv], capture_output=True, text=True, timeout=TIMESHEET_TIMEOUT)
+    return done.returncode, done.stdout
+
+
+def run_timesheet(home, request, logs=None, run=run_timesheet_cli):
+    """`{op, project, date, hash?, replace?, login?}`: the day's time of a project from the time log, as /pm-log closes it.
+
+    `show` drafts the timesheet lines with their hash and writes nothing; `write` writes them only while the draft keeps that
+    hash; `push` adds the day's issue lines to their tracked times on Forgejo. The time log is read in `logs` (the real home
+    of a desk of its own). Returns the answer and what changed: '' for show, 'pm' once the timesheet was written.
+    """
+    if not isinstance(request, dict):
+        raise ActionError('not a timesheet request')
+    op, day, login = request.get('op'), request.get('date'), request.get('login')
+    if op not in ('show', 'write', 'push'):
+        raise ActionError('op must be show, write or push')
+    if not isinstance(day, str) or not DAY.match(day):
+        raise ActionError('the day is yyyy-mm-dd')
+    root = project_root(home, request.get('project'))
+    if not os.path.isdir(os.path.join(root, '.pm')):
+        raise ActionError('the checkout has no .pm/: the project is read-only until it does')
+    argv = [op, '--project', root, '--date', day, '--home', logs or home]
+    if login is not None:
+        if not isinstance(login, str):
+            raise ActionError('a login is a text')
+        argv += ['--login', login]
+    if op == 'write':
+        digest = request.get('hash')
+        if not isinstance(digest, str) or not re.match(r'^[0-9a-f]{64}$', digest):
+            raise ActionError('write needs the hash of the draft shown')
+        argv += ['--hash', digest] + (['--replace'] if request.get('replace') is True else [])
+    code, stdout = run(argv)
+    try:
+        answer = json.loads(stdout)
+    except ValueError:
+        raise ActionError(f'the timesheet helper answered no JSON (exit {code})') from None
+    if code != 0 or 'error' in answer:
+        raise ActionError(answer.get('error') or f'the timesheet helper failed (exit {code})')
+    return answer, '' if op == 'show' else 'pm'
+
+
 # ---------------------------------------------------------------- draft with Claude
 
 def draft_schema(target, people):
@@ -1793,7 +1844,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.refuse(403, 'token')
         if (self.headers.get('Content-Type') or '').split(';')[0].strip() != 'application/json':
             return self.refuse(415, 'json only')
-        if self.path not in ('/action', '/open', '/clock', '/draft'):
+        if self.path not in ('/action', '/open', '/clock', '/draft', '/timesheet'):
             return self.refuse(404, 'not found')
         length = int(self.headers.get('Content-Length') or 0)
         if length <= 0 or length > MAX_BODY:
@@ -1809,7 +1860,10 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == '/draft':
                 return self.answer(200, run_draft(self.server.home, request, self.server.draft_model))
             with self.server.lock:
-                result, changed = run_action(self.server.home, request)
+                if self.path == '/timesheet':
+                    result, changed = run_timesheet(self.server.home, request, self.server.logs)
+                else:
+                    result, changed = run_action(self.server.home, request)
         except ActionError as error:
             return self.refuse(409, str(error))
         except (ValueError, OSError, subprocess.SubprocessError) as error:
