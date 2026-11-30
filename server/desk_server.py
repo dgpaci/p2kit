@@ -1154,19 +1154,8 @@ def plan_issue_milestone(root, home, request, forge=None):
     number, wp = request.get('number'), request.get('wp')
     if not (isinstance(number, int) and not isinstance(number, bool) and number > 0):
         raise ActionError('an issue or pull request is a number')
-    path = wp_path(root, wp)
-    text = read_text(path)
-    title, link = read_key(text, 'milestone'), None
-    if not title:
-        title = (read_key(text, 'title') or '').strip()
-        if not title:
-            raise ActionError(f'{wp} has no milestone and no title to name one after')
-        _, change = set_key(text, 'milestone', to_scalar(title))
-        link = {'file': os.path.relpath(path, root), 'fileHash': file_hash(text), 'change': change}
     forge = forge or Forge(root, home)
-    milestone = next((m for m in forge.milestones() if m.get('title') == title), None)
-    if not milestone and not link:
-        raise ActionError(f'milestone {title} of {wp} is not on {forge.host}/{forge.repo}')
+    title, milestone, link = wp_milestone(root, wp, forge)
     item = forge.call('GET', f'repos/{forge.repo}/issues/{number}')
     ref = item_ref(item)
     if item.get('state') != 'open':
@@ -1181,23 +1170,53 @@ def plan_issue_milestone(root, home, request, forge=None):
     return {
         'kind': 'issue-milestone', 'project': root, 'forge': f'{forge.host}/{forge.repo}', 'wp': wp, 'summary': summary,
         'item': {'ref': ref, 'number': number, 'title': item.get('title', ''), 'kind': 'pr' if item.get('pull_request') is not None else 'issue'},
-        'before': before,
-        'milestone': {'title': title, 'key': forge.milestone_key(milestone) if milestone else None,
-                      'closed': bool(milestone) and milestone.get('state') == 'closed', 'action': 'reuse' if milestone else 'create'},
-        'link': link,
+        'before': before, 'milestone': milestone_plan(forge, title, milestone), 'link': link,
     }, forge
+
+
+def wp_milestone(root, wp, forge):
+    """The milestone of a work package: its title, the forge's milestone of that title (None when missing) and the link edit.
+
+    A work package without `milestone:` gets one named after its title: created on the forge, or the one already carrying that
+    title reused, and written in the work package's frontmatter; `link` carries that file edit, None otherwise.
+    """
+    path = wp_path(root, wp)
+    text = read_text(path)
+    title, link = read_key(text, 'milestone'), None
+    if not title:
+        title = (read_key(text, 'title') or '').strip()
+        if not title:
+            raise ActionError(f'{wp} has no milestone and no title to name one after')
+        _, change = set_key(text, 'milestone', to_scalar(title))
+        link = {'file': os.path.relpath(path, root), 'fileHash': file_hash(text), 'change': change}
+    milestone = next((m for m in forge.milestones() if m.get('title') == title), None)
+    if not milestone and not link:
+        raise ActionError(f'milestone {title} of {wp} is not on {forge.host}/{forge.repo}')
+    return title, milestone, link
+
+
+def milestone_plan(forge, title, milestone):
+    return {'title': title, 'key': forge.milestone_key(milestone) if milestone else None,
+            'closed': bool(milestone) and milestone.get('state') == 'closed', 'action': 'reuse' if milestone else 'create'}
 
 
 def apply_issue_milestone(root, preview, forge):
     """Creates the milestone when planned, attaches the item, writes the work package's `milestone:`; stops at the first failure."""
+    return apply_milestone_items(root, preview, forge, [preview['item']])
+
+
+def apply_milestone_items(root, preview, forge, items):
+    """Creates the milestone when planned, puts the items in it in order, writes the work package's `milestone:`; stops at the
+    first failure, saying what was done before it."""
     done, key = [], preview['milestone']['key']
     try:
         if key is None:
             created = forge.call('POST', f'repos/{forge.repo}/milestones', {'title': preview['milestone']['title']})
             key = forge.milestone_key(created)
             done.append(f"milestone {preview['milestone']['title']} created")
-        forge.call('PATCH', f"repos/{forge.repo}/issues/{preview['item']['number']}", {'milestone': key})
-        done.append(f"{preview['item']['ref']} in milestone {preview['milestone']['title']}")
+        for item in items:
+            forge.call('PATCH', f"repos/{forge.repo}/issues/{item['number']}", {'milestone': key})
+            done.append(f"{item['ref']} in milestone {preview['milestone']['title']}")
         if preview['link']:
             path = os.path.join(root, preview['link']['file'])
             text = read_text(path)
@@ -1291,6 +1310,70 @@ def plan_wp_items(root, home, request, forge=None):
     return preview, lambda: write_text(path, new_text)
 
 
+def plan_wp_attach(root, home, request, forge=None):
+    """Attaching several issues or pull requests to a work package, one preview. On a cross-repo project they join its
+    `items:` (one file written, the forge only read: `wp-attach-items`); else they go into its milestone, created after its title
+    when it has none (`wp-attach-milestone`). Closed items, and those already attached, are left out."""
+    wp, numbers = request.get('wp'), request.get('numbers')
+    if not isinstance(numbers, list) or not numbers or len(numbers) > MAX_ASSIGN_MANY:
+        raise ActionError(f'pick from 1 to {MAX_ASSIGN_MANY} issues or pull requests')
+    cross = project_repos(root) is not None
+    wanted = list(dict.fromkeys(to_item(entry.replace('PR ', '', 1) if isinstance(entry, str) else entry, cross) for entry in numbers))
+    path = wp_path(root, wp)
+    text = read_text(path)
+    if read_key(text, 'status') in ('completed', 'archived', 'cancelled'):
+        raise ActionError(f'{wp} is {read_key(text, "status")}')
+    count = lambda n: f'{n} item' + ('s' if n > 1 else '')
+    if cross:
+        refs, forges, items, skipped = parse_items(read_key(text, 'items')), {}, [], []
+        for repo, number in wanted:
+            key = f'{repo}#{number}'
+            try:
+                if repo not in forges:
+                    forges[repo] = forge_for(root, home, repo, forge)
+                item = forges[repo].call('GET', f'repos/{forges[repo].repo}/issues/{number}')
+            except ActionError as error:
+                skipped.append({'ref': key, 'reason': str(error)})
+                continue
+            ref = item_ref(item, repo)
+            if key in refs:
+                skipped.append({'ref': ref, 'reason': f'already an item of {wp}'})
+            elif item.get('state') != 'open':
+                skipped.append({'ref': ref, 'reason': 'closed'})
+            else:
+                items.append({'ref': ref, 'key': key, 'title': item.get('title', '')})
+        if not items:
+            raise ActionError(f'nothing to attach: {", ".join(s["ref"] + " " + s["reason"] for s in skipped)}')
+        new_text, change = set_key(text, 'items', render_items(refs + [i['key'] for i in items]))
+        preview = {
+            'kind': 'wp-attach-items', 'project': root, 'forge': ', '.join(dict.fromkeys(f'{f.host}/{f.repo}' for f in forges.values())),
+            'wp': wp, 'summary': f'Attach {count(len(items))} to {wp}', 'items': items, 'skipped': skipped,
+            'file': os.path.relpath(path, root), 'fileHash': file_hash(text), 'changes': [change],
+        }
+        return preview, lambda: (write_text(path, new_text), [f"{', '.join(i['ref'] for i in items)} in the items of {wp}"])[1]
+    forge = forge or Forge(root, home)
+    title, milestone, link = wp_milestone(root, wp, forge)
+    items, skipped = [], []
+    for _, number in wanted:
+        item = forge.call('GET', f'repos/{forge.repo}/issues/{number}')
+        ref = item_ref(item)
+        before = (item.get('milestone') or {}).get('title') or ''
+        if item.get('state') != 'open':
+            skipped.append({'ref': ref, 'reason': 'closed'})
+        elif before == title:
+            skipped.append({'ref': ref, 'reason': f'already in {title}'})
+        else:
+            items.append({'ref': ref, 'number': number, 'title': item.get('title', ''), 'before': before})
+    if not items:
+        raise ActionError(f'nothing to attach: {", ".join(s["ref"] + " " + s["reason"] for s in skipped)}')
+    preview = {
+        'kind': 'wp-attach-milestone', 'project': root, 'forge': f'{forge.host}/{forge.repo}', 'wp': wp,
+        'summary': f'Attach {count(len(items))} to {wp} — milestone {title}', 'items': items, 'skipped': skipped,
+        'milestone': milestone_plan(forge, title, milestone), 'link': link,
+    }
+    return preview, lambda: apply_milestone_items(root, preview, forge, items)
+
+
 def plan_package_items(root, home, request, forge=None):
     """The package of a cross-repo project: a new work package naming the open items in its `items:`; nothing on the forge."""
     title = request.get('title')
@@ -1371,7 +1454,7 @@ def preview_hash(preview):
 
 
 # The previews whose action writes to the forge, not only to .pm/: after them the project's forge state is read again.
-FORGE_WRITES = ('assign', 'assign-many', 'issue-milestone', 'issue-create', 'package')
+FORGE_WRITES = ('assign', 'assign-many', 'issue-milestone', 'issue-create', 'package', 'wp-attach-milestone')
 
 
 def run_action(home, request, forge=None):
@@ -1402,6 +1485,8 @@ def run_action(home, request, forge=None):
     elif request.get('kind') == 'wp-items':
         preview, write = plan_wp_items(root, home, request, forge)
         apply = lambda: (write(), ['written'])[1]
+    elif request.get('kind') == 'wp-attach':
+        preview, apply = plan_wp_attach(root, home, request, forge)
     elif request.get('kind') == 'package' and project_repos(root) is not None:
         preview, write = plan_package_items(root, home, request, forge)
         apply = write

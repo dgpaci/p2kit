@@ -387,14 +387,15 @@ setInterval(() => document.querySelectorAll('.clock-time').forEach(n => { n.text
 const timeFact = p => p.time ? el('span', { title: Object.entries(p.time.byKind).map(([k, h]) => k + ' ' + h + 'h').join(' · ') + ' — ' + p.time.people.join(', '), textContent: 'time ' + p.time.hours + 'h' }) : null
 const todayFact = p => today[p.path] ? el('span', { title: 'logged today, not yet in the timesheet', textContent: 'today ' + minutesText(today[p.path]) }) : null
 const snapshotTime = () => fetch('/desk.json', { cache: 'no-store' }).then(r => r.json()).then(s => s.refreshedAt).catch(() => '')
-// The desk as the session last wrote it, read from the helper without leaving the page: its data and the helper's own script
-// (a helper started again carries a new token); null when it cannot be read.
+// The desk as the session last wrote it, read from the helper without leaving the page: its data, the helper's own script
+// (a helper started again carries a new token) and whether the page's code is still this one; null when it cannot be read.
+const codeOf = doc => { const list = [...doc.scripts]; return list.length ? list[list.length - 1].textContent : '' }
 async function fetchDesk() {
   try {
     const page = new DOMParser().parseFromString(await (await fetch('/', { cache: 'no-store' })).text(), 'text/html')
     const fresh = JSON.parse(page.getElementById('data').textContent)
     const inject = [...page.scripts].find(n => n.textContent.startsWith('window.P2KIT_SERVER = '))
-    return { data: fresh, server: inject ? JSON.parse(inject.textContent.slice('window.P2KIT_SERVER = '.length)) : null }
+    return { data: fresh, server: inject ? JSON.parse(inject.textContent.slice('window.P2KIT_SERVER = '.length)) : null, isNewCode: codeOf(page) !== codeOf(document) }
   } catch (error) {
     return null
   }
@@ -407,9 +408,15 @@ async function redrawFresh(orReload) {
     if (!server || orReload) location.reload()
     return false
   }
+  // A new version of the desk's code needs the page loaded again; a helper started again serves the same desk with a new
+  // token, which the page takes even when nothing else changed.
+  if (desk.isNewCode) {
+    location.reload()
+    return false
+  }
+  if (desk.server) Object.assign(server, desk.server)
   if (desk.data.refreshedAt === data.refreshedAt) return false
   Object.assign(data, desk.data)
-  if (desk.server) Object.assign(server, desk.server)
   draw()
   return true
 }
@@ -474,6 +481,16 @@ function previewOf(preview, extra) {
     el('p', { className: 'dim', textContent: 'Read on ' + preview.forge + ': nothing is written there' }),
     el('p', {}, el('strong', { textContent: preview.item.ref + ' ' }), preview.item.title, preview.item.state === 'open' ? null : el('span', { className: 'warn', textContent: ' (' + preview.item.state + ')' })),
     ...fileChanges(preview)]
+  if (preview.kind === 'wp-attach-items' || preview.kind === 'wp-attach-milestone') {
+    const m = preview.milestone
+    return [
+      el('p', { className: 'dim', textContent: preview.kind === 'wp-attach-items' ? 'Read on ' + preview.forge + ': nothing is written there' : 'On ' + preview.forge }),
+      m ? el('p', {}, el('strong', { textContent: (m.action === 'create' ? 'Create' : 'Reuse') + ' milestone ' }), m.title, m.closed ? el('span', { className: 'warn', textContent: ' (closed)' }) : null) : null,
+      el('div', {}, el('h3', { textContent: 'Items' }), ...preview.items.map(i => el('div', {}, el('strong', { textContent: i.ref + ' ' }), i.title,
+        i.before ? el('span', { className: 'dim', textContent: ' · from ' + i.before }) : null))),
+      preview.skipped.length ? el('div', {}, el('h3', { textContent: 'Left out' }), ...preview.skipped.map(i => el('div', { className: 'dim', textContent: i.ref + ' · ' + i.reason }))) : null,
+      ...(preview.kind === 'wp-attach-items' ? fileChanges(preview) : preview.link ? fileChanges({ file: preview.link.file, changes: [preview.link.change] }) : [])]
+  }
   if (preview.kind === 'package-items') return [
     el('p', { className: 'dim', textContent: 'Read on ' + preview.forge + ': nothing is written there' }),
     el('div', {}, el('h3', { textContent: 'Items' }), ...preview.items.map(i => el('div', { textContent: i.ref + ' ' + i.title }))),
@@ -581,6 +598,18 @@ function assignManyControl(p, numbers) {
   const pick = el('select', { className: 'assign', title: 'assign or unassign a team member on the selected items',
     onchange: () => { const [op, login] = pick.value.split(':'); pick.value = ''; if (login) act(p, { kind: 'assign-many', numbers, login, op }) } },
     el('option', { value: '', textContent: 'Assign to…' }), group('add', 'Assign'), group('remove', 'Unassign'))
+  return pick
+}
+// The selected items attached to a work package of the current stage in one preview: into its items: on a cross-repo project,
+// else into its milestone (created after its title when it has none). Only with the helper.
+const attachTargets = p => p.workPackages.filter(w => w.stage === p.stage.current && !['completed', 'archived', 'cancelled'].includes(w.status) && (isCrossRepo(p) || w.title || (w.delivery && w.delivery.milestone)))
+function attachManyControl(p, numbers) {
+  if (!canWrite(p)) return null
+  const targets = attachTargets(p)
+  if (!targets.length) return null
+  const pick = el('select', { className: 'assign', title: isCrossRepo(p) ? "add the selected items to a work package's items:" : "put the selected items into a work package's milestone",
+    onchange: () => { const wp = pick.value; pick.value = ''; if (wp) act(p, { kind: 'wp-attach', wp, numbers }) } },
+    el('option', { value: '', textContent: 'Attach to…' }), ...targets.map(w => el('option', { value: w.id, textContent: w.id + ' ' + w.title })))
   return pick
 }
 function packageDialog(p, refs) {
@@ -1104,7 +1133,7 @@ function team(p) {
   const assignable = canAssign(p)
   const selectionBar = !assignable ? null : sel.refs.length
     ? el('div', { className: 'activity-bar' }, el('strong', { textContent: sel.refs.length + ' selected' }), el('span', { className: 'refs', textContent: sel.refs.join(' ') }),
-        assignManyControl(p, sel.numbers()), sel.clear)
+        assignManyControl(p, sel.numbers()), attachManyControl(p, sel.numbers()), sel.clear)
     : el('div', { className: 'activity-bar idle dim', textContent: 'Check issues or pull requests to assign or unassign them.' })
   return el('div', {},
     // The roles on top, one chip each with its people; each person's card below names their own roles.
@@ -1164,7 +1193,7 @@ function activity(p) {
     ? el('div', { className: 'activity-bar' }, el('strong', { textContent: refs.length + ' selected' }), el('span', { className: 'refs', textContent: refs.join(' ') }),
         server ? el('button', { className: 'btn-primary', textContent: '+ work package', onclick: () => packageDialog(p, refs) })
           : isCrossRepo(p) ? null : el('a', { className: 'btn btn-primary', href: packageLink(p, refs), textContent: '+ work package' }),
-        assignManyControl(p, sel.numbers()), sel.clear,
+        assignManyControl(p, sel.numbers()), attachManyControl(p, sel.numbers()), sel.clear,
         el('span', { className: 'dim hint', textContent: server ? (isCrossRepo(p) ? 'previews the work package naming them, then writes it on Confirm' : 'previews the milestone and the work package, then writes them on Confirm') : 'opens a Claude session on ' + p.name + ' with the pm-package skill: ' + refs.join(' ') }))
     : el('div', { className: 'activity-bar idle dim', textContent: 'Check issues or pull requests to group them into a work package or assign them.' })
 

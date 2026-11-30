@@ -643,6 +643,32 @@ class IssueMilestone(unittest.TestCase):
             ds.run_action(self.p.home, {**base, 'confirm': answer['hash']}, self.forge)
         self.assertFalse([c for c in self.forge.calls if c[0] in ('POST', 'PATCH')])
 
+    def test_several_items_go_into_the_milestone_in_one_preview_the_closed_and_present_left_out(self):
+        self.p.write('.pm/work-packages/WP-05.md', '---\nid: WP-05\ntitle: Docs\nstatus: draft\n---\n')
+        base = {'project': self.p.root, 'kind': 'wp-attach', 'wp': 'WP-05', 'numbers': [12, 18, 20, 12]}
+        answer, _ = ds.run_action(self.p.home, base, self.forge)
+        preview = answer['preview']
+        self.assertEqual((preview['kind'], preview['summary'], preview['milestone']['action']),
+                         ('wp-attach-milestone', 'Attach 2 items to WP-05 — milestone Docs', 'create'))
+        self.assertEqual([(i['ref'], i['before']) for i in preview['items']], [('#12', ''), ('PR #18', 'Old')])
+        self.assertEqual(preview['skipped'], [{'ref': '#20', 'reason': 'closed'}])
+        self.assertFalse([c for c in self.forge.calls if c[0] != 'GET'])
+        result, scope = ds.run_action(self.p.home, {**base, 'confirm': answer['hash']}, self.forge)
+        self.assertEqual(scope, 'forge')
+        self.assertEqual(result['done'], ['milestone Docs created', '#12 in milestone Docs', 'PR #18 in milestone Docs', 'WP-05 linked to milestone Docs'])
+        self.assertEqual([c for c in self.forge.calls if c[0] == 'PATCH'],
+                         [('PATCH', 'repos/o/r/issues/12', {'milestone': 9}), ('PATCH', 'repos/o/r/issues/18', {'milestone': 9})])
+
+    def test_attaching_several_is_refused_when_nothing_is_left_or_the_package_is_done(self):
+        self.p.write('.pm/work-packages/WP-06.md', '---\nid: WP-06\ntitle: Done\nstatus: completed\nmilestone: Login\n---\n')
+        cases = ((dict(wp='WP-02', numbers=[19, 20]), 'nothing to attach: #19 already in Login, #20 closed'),
+                 (dict(wp='WP-06', numbers=[12]), 'WP-06 is completed'),
+                 (dict(wp='WP-02', numbers=[]), 'pick from 1 to'))
+        for request, message in cases:
+            with self.subTest(request=request), self.assertRaisesRegex(ds.ActionError, message):
+                ds.run_action(self.p.home, {'project': self.p.root, 'kind': 'wp-attach', **request}, self.forge)
+        self.assertFalse([c for c in self.forge.calls if c[0] != 'GET'])
+
     def test_a_change_on_the_forge_between_preview_and_confirm_is_refused(self):
         base = {'project': self.p.root, 'kind': 'issue-milestone', 'number': 12, 'wp': 'WP-02'}
         answer, _ = ds.run_action(self.p.home, base, self.forge)
@@ -799,6 +825,16 @@ class CrossRepo(unittest.TestCase):
             self.act(kind='wp-items', wp='WP-01', ref='PR core#3')
         with self.assertRaisesRegex(ds.ActionError, 'drop it on the work package'):
             self.act(kind='issue-milestone', number=7, wp='WP-01')
+
+    def test_several_items_join_the_work_packages_items_in_one_write(self):
+        preview, result = self.act(kind='wp-attach', wp='WP-01', numbers=['PR core#3', 'acme/app#7', 'acme/app#8', 'core#4'])
+        self.assertEqual((preview['kind'], preview['summary']), ('wp-attach-items', 'Attach 2 items to WP-01'))
+        self.assertEqual(preview['skipped'], [{'ref': 'PR core#3', 'reason': 'already an item of WP-01'}, {'ref': 'acme/app#8', 'reason': 'closed'}])
+        self.assertEqual(preview['changes'], [{'line': 7, 'before': 'items: [core#3]', 'after': 'items: [core#3, acme/app#7, core#4]'}])
+        self.assertEqual(result['done'], ['acme/app#7, core#4 in the items of WP-01'])
+        self.assertEqual(result['scope'], 'pm')
+        self.assertIn('items: [core#3, acme/app#7, core#4]\n', self.p.read('.pm/work-packages/WP-01.md'))
+        self.assertEqual({c[0] for f in self.forges.values() for c in f.calls}, {'GET'})
 
     def test_a_package_writes_a_work_package_naming_its_open_items(self):
         preview, result = self.act(kind='package', title='Login', refs=['PR core#3', 'acme/app#8', 'acme/app#7'])
