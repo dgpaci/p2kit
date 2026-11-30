@@ -22,8 +22,8 @@ Board's decisions reach p2kit only when the PM states them.
 
 These are choices for now, not permanent limits. One rule keeps the way to a shared desk open:
 **`.pm/` in the project's repository is the only source of truth**. Every write is a plain edit
-of a `.pm/` file in the working tree. Nothing is committed: the PM commits `.pm/` with the code,
-when they decide. A future shared desk would read and write the same files through git, so its
+of a `.pm/` file in the working tree. Nothing is committed on its own: the PM commits `.pm/` with the
+code, or from the desk's *Commit .pm/…*, when they decide. A future shared desk would read and write the same files through git, so its
 data would need no migration.
 
 ## Desk actions
@@ -45,6 +45,9 @@ the PM reads it before it is saved.
 | Start, switch or stop the clock | the local time log `~/.claude/timelog/` and `~/.claude/p2kit/clock.json` — no project file | browser page only: *⏱ Start clock*, *Switch…*, *Stop*; no preview, the day is reviewed at `/pm-log` |
 | Create an issue | a new forge issue, optionally in a work package's milestone and assigned to a team member | dialog, preview, confirm |
 | Attach an issue or pull request to a work package | the milestone of an open item on the forge: the work package's `milestone:`, created after the work package's title when it has none | a drop on a work package (drag dock or Board lane), preview old / new milestone, confirm; a checked group goes through *+ work package* |
+| Attach several items to a work package | as above, for every checked item in one preview; on a cross-repo project they join its `items:` in one file write | browser page only: *Attach to…* in the selection bar of the Activity or Team tab; closed and already attached items are left out |
+| Close the day | the day's lines in `.pm/timesheets/<login>/<yyyy-mm>.yaml`, as `/pm-log` writes them (`server/timesheet.py`); on Forgejo, then, the issues' tracked times | browser page only: *Close the day…* in the project head, preview of the lines, *Write*; *Send to Forgejo* is a second confirm. Time the clock missed stays in `/pm-log` |
+| Commit `.pm/` | a git commit of the project's `.pm/` changes alone, on the checked-out branch; other staged changes stay staged | browser page only: *Commit .pm/…* in the project head, preview of the branch (warned off the default one), the files and the diff, editable message, *Commit*; *Push* is a second confirm |
 | Add a Daily Log entry, a problem or a risk | one entry appended to `daily-log.yaml`, `issues.yaml` or `risks.yaml`, with the next id | browser page only: *+ log*, *+ problem*, *+ risk* next to the register, dialog, preview, confirm |
 | Digest, Highlight Report, Presentation, Retrospective, document, iteration, issue draft | new text | opens a session with the skill; from a dialog (*+ report*, *+ document*, *+ iteration*, or *Open in Claude* in any dialog) with the fields typed |
 | Draft the fields of an issue, a risk, a problem or a Daily Log entry | nothing: the dialog's fields | browser page only: *Draft with Claude* in *+ issue*, *+ risk*, *+ problem*, *+ log* runs a headless Claude with the skill, read-only, and fills the fields; the write is still *Preview*, *Confirm* |

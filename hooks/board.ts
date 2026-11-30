@@ -422,6 +422,40 @@ async function closeDayDialog(p, day) {
     draft.clockRunning ? el('p', { className: 'warn', textContent: 'The clock is running on this project and still adds time to ' + day + ': stop or switch it first.' }) : null,
     buttons(closeButton('Cancel'), draft.clockRunning ? null : el('button', { className: 'primary', textContent: draft.existing.length ? 'Replace the day' : 'Write', onclick: write })))
 }
+// Commit .pm/: the project's changes under .pm/, and only those, committed by the helper on its branch with an editable
+// message, under the hash of the diff shown; other staged changes stay staged. Push is a second, separate confirm.
+const commitButton = p => canWrite(p) ? el('button', { textContent: 'Commit .pm/…', title: "commit this project's .pm/ changes, and only those", onclick: () => commitDialog(p) }) : null
+const diffLines = text => text.split('\\n').filter(Boolean).slice(0, 400).map(line => el('div', { className: /^\\+(?!\\+\\+)/.test(line) ? 'add' : /^-(?!--)/.test(line) ? 'del' : 'dim', textContent: line }))
+async function commitDialog(p) {
+  const box = openDialog('Commit .pm/', el('p', { className: 'dim', textContent: 'Reading the changes…' }))
+  let shown
+  try { shown = await post({ op: 'show', project: p.path }, '/commit') } catch (error) { return failed(box, 'Commit .pm/', error) }
+  const title = el('h3', { textContent: 'Commit .pm/ of ' + p.name + ' on ' + shown.branch })
+  const offDefault = shown.default && shown.branch !== shown.default
+  const message = el('textarea', { rows: 3, value: shown.message, style: 'width:100%' })
+  const push = async () => {
+    fill(box, title, el('p', { className: 'dim', textContent: 'Pushing ' + shown.branch + '…' }))
+    let pushed
+    try { pushed = await post({ op: 'push', project: p.path }, '/commit') } catch (error) { return failed(box, 'Not pushed', error) }
+    fill(box, title, el('p', { className: 'ok', textContent: pushed.pushed + ' pushed.' }), buttons(closeButton()))
+  }
+  const commit = async () => {
+    fill(box, title, el('p', { className: 'dim', textContent: 'Committing…' }))
+    let done
+    try { done = await post({ op: 'commit', project: p.path, hash: shown.hash, message: message.value }, '/commit') } catch (error) { return failed(box, 'Not committed', error) }
+    fill(box, title, el('p', { className: 'ok', textContent: 'Committed ' + done.sha + ' on ' + done.branch + ': ' + done.files + ' file' + (done.files > 1 ? 's' : '') + ' of .pm/. Nothing is pushed.' }),
+      el('p', { textContent: 'Push ' + done.branch + ' to its remote?' + (offDefault ? ' It is not ' + shown.default + '.' : '') }),
+      buttons(closeButton(), el('button', { className: 'primary', textContent: 'Push', onclick: push })))
+  }
+  fill(box, title,
+    offDefault ? el('p', { className: 'warn', textContent: 'The checkout is on ' + shown.branch + ', not ' + shown.default + ': the commit goes to ' + shown.branch + '.' }) : null,
+    el('div', {}, ...shown.files.map(f => el('div', { className: 'mono', textContent: f.status + ' ' + f.path }))),
+    el('div', { className: 'diff mono' }, ...diffLines(shown.diff)),
+    shown.isCut ? el('p', { className: 'dim', textContent: 'The diff is cut here: it is longer than the desk shows.' }) : null,
+    el('p', { className: 'dim', textContent: 'Only .pm/ is committed; any other staged change stays staged.' }),
+    message,
+    buttons(closeButton('Cancel'), el('button', { className: 'primary', textContent: 'Commit', onclick: commit })))
+}
 // The running time ticks in place: a redraw would drop what the user is doing on the page.
 setInterval(() => document.querySelectorAll('.clock-time').forEach(n => { n.textContent = '⏱ ' + elapsed(n.dataset.start) }), 15 * 1000)
 const timeFact = p => p.time ? el('span', { title: Object.entries(p.time.byKind).map(([k, h]) => k + ' ' + h + 'h').join(' · ') + ' — ' + p.time.people.join(', '), textContent: 'time ' + p.time.hours + 'h' }) : null
@@ -1602,7 +1636,7 @@ function form(p, sub) {
       el('div', {}, el('h2', {}, dot(p.light), ' ', p.name, ' ', el('span', { className: 'dim', textContent: p.code })),
         el('div', { className: 'dim' }, stageOf(p) + ' · ' + (p.status || 'no status') + ' · profile ' + p.profile + ' · ', fileLink(p.path, p.path))),
       p.pmRef ? el('p', { className: 'warn', textContent: '.pm/ read from ' + p.pmRef + ' — the checkout has no .pm/, so the desk is read-only until it does' }) : null,
-      el('div', { className: 'head-side' }, clockBar(), closeDayButton(p), sessionLink(p))),
+      el('div', { className: 'head-side' }, clockBar(), closeDayButton(p), commitButton(p), sessionLink(p))),
     ...p.errors.map(e => el('p', { className: 'err', textContent: e })),
     el('div', { className: 'themebar' }, el('span', { className: 'label', textContent: 'Work themes' }),
       ...(p.themes.length ? p.themes.map(w => el('button', { className: 'theme-chip' + (theme && theme.id === w.id ? ' sel' : ''), onclick: () => go(p.path + '/theme/' + w.id) },

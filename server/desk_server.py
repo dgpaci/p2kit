@@ -4,11 +4,13 @@
 Started by the mod (hooks/server.ts) for the life of the module; standard library only.
 Every action is shown first (POST /action returns a preview and its hash) and applied only
 when the request carries that hash and the preview, computed again, still matches it.
-It edits files of the projects listed in ~/.config/p2kit/projects.yaml, never commits,
+It edits files of the projects listed in ~/.config/p2kit/projects.yaml, commits only their .pm/ and only on POST /commit,
 and writes to a forge only through the CLI or token the user has already set up.
 GET /doc?path=<file> renders a project's Markdown document as an HTML page (server/doc_page.py).
 POST /timesheet {op, project, date} closes a day of the PM's time as /pm-log does, through server/timesheet.py: `show` drafts
 the timesheet lines, `write` writes them under the draft's hash, `push` sends the issue lines to Forgejo's tracked times.
+POST /commit {op, project} commits the project's .pm/ changes alone: `show` previews the diff and a message, `commit` commits
+them under the preview's hash, `push` pushes the branch on its own confirm. It never touches a file outside .pm/.
 GET /clock answers the desk clock and today's logged minutes per project; POST /clock starts, switches or stops it
 (server/timelog.py): the PM's own time, written to the local time log, never to a project. --timelog-home keeps the
 clock and the time log in the real home when --home is a desk of its own (the dev desk).
@@ -1602,6 +1604,121 @@ def run_timesheet(home, request, logs=None, run=run_timesheet_cli):
     return answer, '' if op == 'show' else 'pm'
 
 
+# ---------------------------------------------------------------- commit .pm/
+
+GIT_TIMEOUT = 60
+MAX_DIFF = 200 * 1024
+MAX_MESSAGE = 2000
+# What a changed file under .pm/ is called in a generated commit message, by its path.
+PM_NAMES = ((re.compile(r'^\.pm/registers/daily-log\.yaml$'), 'the daily log'), (re.compile(r'^\.pm/timesheets/'), 'the timesheet'),
+            (re.compile(r'^\.pm/registers/risks\.yaml$'), 'the risk register'), (re.compile(r'^\.pm/registers/issues\.yaml$'), 'the problems'),
+            (re.compile(r'^\.pm/registers/commit-notes\.yaml$'), 'the commit notes'), (re.compile(r'^\.pm/registers/'), 'the registers'),
+            (re.compile(r'^\.pm/work-packages/(WP-\d+)\.md$'), None), (re.compile(r'^\.pm/reports/'), 'a report'),
+            (re.compile(r'^\.pm/digests/'), 'a digest'), (re.compile(r'^\.pm/project\.yaml$'), 'project.yaml'))
+
+
+def git(root, *args, timeout=GIT_TIMEOUT):
+    """Runs git in the project; its stdout, or ActionError with what git said."""
+    try:
+        done = subprocess.run(['git', '-C', root, *args], capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise ActionError(f'git {args[0]}: {error}') from None
+    if done.returncode != 0:
+        raise ActionError(f'git {args[0]}: ' + (done.stderr.strip() or done.stdout.strip() or f'exit {done.returncode}'))
+    return done.stdout
+
+
+def pm_message(files):
+    """A commit message naming what changed under .pm/: `chore(pm): update the daily log, WP-05 and the timesheet`."""
+    names = []
+    for path in files:
+        name = next((m.group(1) if label is None else label for pattern, label in PM_NAMES for m in [pattern.match(path)] if m), 'the project files')
+        if name not in names:
+            names.append(name)
+    listed = names[0] if len(names) == 1 else ', '.join(names[:-1]) + ' and ' + names[-1]
+    return f'chore(pm): update {listed}'
+
+
+def default_branch(root):
+    """The branch origin/HEAD names; where it is unset (a remote repointed by hand), main or master when one exists; else ''."""
+    try:
+        return git(root, 'rev-parse', '--abbrev-ref', 'origin/HEAD').strip().split('/', 1)[-1]
+    except ActionError:
+        pass
+    for name in ('main', 'master'):
+        for ref in (f'refs/heads/{name}', f'refs/remotes/origin/{name}'):
+            try:
+                git(root, 'rev-parse', '--verify', '--quiet', ref)
+                return name
+            except ActionError:
+                continue
+    return ''
+
+
+def pm_changes(root):
+    """The changes under .pm/ against HEAD: the files with their status, the branch, the default branch and the diff."""
+    if not os.path.isdir(os.path.join(root, '.pm')):
+        raise ActionError('the checkout has no .pm/: the project is read-only until it does')
+    branch = git(root, 'rev-parse', '--abbrev-ref', 'HEAD').strip()
+    if branch == 'HEAD':
+        raise ActionError('the checkout is on no branch (detached HEAD): commit from a branch')
+    default = default_branch(root)
+    status = [line for line in git(root, 'status', '--porcelain', '--untracked-files=all', '--', '.pm').splitlines() if line.strip()]
+    # A rename reads `R  old -> new`: the file is the new path.
+    files = sorted(({'status': line[:2].strip() or '?', 'path': line[3:].split(' -> ')[-1].strip().strip('"')} for line in status), key=lambda f: f['path'])
+    if not files:
+        raise ActionError('nothing to commit in .pm/')
+    diff = git(root, 'diff', 'HEAD', '--', '.pm')
+    for f in files:
+        if f['status'] == '??':
+            path = os.path.join(root, f['path'])
+            text = read_text(path) if os.path.getsize(path) <= MAX_DIFF else ''
+            diff += f"--- /dev/null\n+++ b/{f['path']}\n" + ''.join('+' + line for line in text.splitlines(keepends=True))
+    if diff and not diff.endswith('\n'):
+        diff += '\n'
+    return {'branch': branch, 'default': default, 'files': files, 'diff': diff[:MAX_DIFF], 'isCut': len(diff) > MAX_DIFF}
+
+
+def run_commit(home, request):
+    """`{op, project, hash?, message?}`: commit the project's .pm/ changes, and only those, from the desk.
+
+    `show` previews the branch, the files and the diff with a generated message and the preview's hash; `commit` stages and
+    commits .pm/ alone (other staged changes stay staged) only while the changes keep that hash; `push` pushes the branch,
+    on its own confirm. Returns the answer and '' (a commit changes no file the desk reads).
+    """
+    if not isinstance(request, dict):
+        raise ActionError('not a commit request')
+    op = request.get('op')
+    if op not in ('show', 'commit', 'push'):
+        raise ActionError('op must be show, commit or push')
+    root = project_root(home, request.get('project'))
+    if op == 'push':
+        branch = git(root, 'rev-parse', '--abbrev-ref', 'HEAD').strip()
+        if branch == 'HEAD':
+            raise ActionError('the checkout is on no branch (detached HEAD)')
+        try:
+            git(root, 'rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}')
+            git(root, 'push')
+        except ActionError as error:
+            if 'no upstream' not in str(error):
+                raise
+            git(root, 'push', '-u', 'origin', branch)
+        return {'pushed': branch}, ''
+    changes = pm_changes(root)
+    digest = preview_hash(changes)
+    if op == 'show':
+        return {**changes, 'message': pm_message([f['path'] for f in changes['files']]), 'hash': digest}, ''
+    if request.get('hash') != digest:
+        raise ActionError('.pm/ changed since the preview: look at it again')
+    message = request.get('message')
+    if not isinstance(message, str) or not message.strip() or len(message) > MAX_MESSAGE:
+        raise ActionError(f'the commit needs a message of at most {MAX_MESSAGE} characters')
+    git(root, 'add', '-A', '--', '.pm')
+    git(root, 'commit', '--only', '-m', message.strip(), '--', '.pm')
+    sha = git(root, 'rev-parse', '--short', 'HEAD').strip()
+    return {'sha': sha, 'branch': changes['branch'], 'files': len(changes['files'])}, ''
+
+
 # ---------------------------------------------------------------- draft with Claude
 
 def draft_schema(target, people):
@@ -1844,7 +1961,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.refuse(403, 'token')
         if (self.headers.get('Content-Type') or '').split(';')[0].strip() != 'application/json':
             return self.refuse(415, 'json only')
-        if self.path not in ('/action', '/open', '/clock', '/draft', '/timesheet'):
+        if self.path not in ('/action', '/open', '/clock', '/draft', '/timesheet', '/commit'):
             return self.refuse(404, 'not found')
         length = int(self.headers.get('Content-Length') or 0)
         if length <= 0 or length > MAX_BODY:
@@ -1862,6 +1979,8 @@ class Handler(BaseHTTPRequestHandler):
             with self.server.lock:
                 if self.path == '/timesheet':
                     result, changed = run_timesheet(self.server.home, request, self.server.logs)
+                elif self.path == '/commit':
+                    result, changed = run_commit(self.server.home, request)
                 else:
                     result, changed = run_action(self.server.home, request)
         except ActionError as error:

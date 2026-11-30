@@ -893,6 +893,53 @@ class Timesheet(unittest.TestCase):
             ds.run_timesheet(self.p.home, {'op': 'show', 'project': '/elsewhere', 'date': self.day})
 
 
+class CommitPm(unittest.TestCase):
+    """Committing a project's .pm/ from the desk: its changes alone, under the preview's hash."""
+
+    def setUp(self):
+        self.p = Project()
+        for args in (('init', '-q', '-b', 'main'), ('config', 'user.email', 't@example.com'), ('config', 'user.name', 'T'),
+                     ('add', '-A'), ('commit', '-q', '-m', 'start')):
+            ds.git(self.p.root, *args)
+
+    def tearDown(self):
+        self.p.temp.cleanup()
+
+    def run_op(self, **request):
+        return ds.run_commit(self.p.home, {'project': self.p.root, **request})[0]
+
+    def test_only_pm_is_committed_and_other_staged_changes_stay_staged(self):
+        self.p.write('.pm/work-packages/WP-01.md', WP.format(status='archived'))
+        self.p.write('.pm/registers/daily-log.yaml', 'entries: []\n')
+        self.p.write('code.py', 'x = 1\n')
+        ds.git(self.p.root, 'add', 'code.py')
+        shown = self.run_op(op='show')
+        self.assertEqual((shown['branch'], [f['path'] for f in shown['files']]), ('main', ['.pm/registers/daily-log.yaml', '.pm/work-packages/WP-01.md']))
+        self.assertEqual(shown['message'], 'chore(pm): update the daily log and WP-01')
+        self.assertIn('+status: archived', shown['diff'])
+        self.assertIn('+++ b/.pm/registers/daily-log.yaml\n+entries: []', shown['diff'])
+        with self.assertRaisesRegex(ds.ActionError, 'changed since the preview'):
+            self.run_op(op='commit', hash='0' * 64, message='x')
+        done = self.run_op(op='commit', hash=shown['hash'], message=' chore(pm): close WP-01 ')
+        self.assertEqual(done['files'], 2)
+        self.assertEqual(ds.git(self.p.root, 'log', '-1', '--format=%s').strip(), 'chore(pm): close WP-01')
+        self.assertEqual(ds.git(self.p.root, 'show', '--name-only', '--format=', 'HEAD').split(), ['.pm/registers/daily-log.yaml', '.pm/work-packages/WP-01.md'])
+        self.assertEqual(ds.git(self.p.root, 'status', '--porcelain').strip(), 'A  code.py')
+        with self.assertRaisesRegex(ds.ActionError, 'nothing to commit in .pm/'):
+            self.run_op(op='show')
+
+    def test_refused_without_message_or_on_no_branch(self):
+        self.p.write('.pm/project.yaml', 'name: Q\n')
+        shown = self.run_op(op='show')
+        with self.assertRaisesRegex(ds.ActionError, 'needs a message'):
+            self.run_op(op='commit', hash=shown['hash'], message='  ')
+        ds.git(self.p.root, 'switch', '-q', '-c', 'docs/x')
+        self.assertEqual((self.run_op(op='show')['branch'], self.run_op(op='show')['default']), ('docs/x', 'main'))
+        ds.git(self.p.root, 'checkout', '-q', '--detach')
+        with self.assertRaisesRegex(ds.ActionError, 'detached HEAD'):
+            self.run_op(op='show')
+
+
 class FakeClaude:
     """The headless Claude of Draft with Claude: records the call and answers as told."""
 
