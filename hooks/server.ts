@@ -33,11 +33,20 @@ async function findRunning($: EngineInterface): Promise<string> {
   return res?.ok ? url : ''
 }
 
+/** A write of the helper: the project it touched, and whether it wrote its forge too or only its .pm/ files. */
+export type DeskChange = { path: string; scope: 'pm' | 'forge' }
+
+/** The change a `changed <scope> <path>` line names; a helper of before the scope (`changed <path>`) counts as a forge write. */
+export function parseChange(rest: string): DeskChange {
+  const match = /^(pm|forge) (.+)$/.exec(rest)
+  return match ? { path: match[2]!, scope: match[1] as DeskChange['scope'] } : { path: rest, scope: 'forge' }
+}
+
 /**
  * Starts the helper with python3 for the module's life and resolves its URL once it listens; '' when it cannot start.
- * Each `changed <path>` it prints after a write calls `onChange`, so the desk is read again at once.
+ * Each `changed <scope> <path>` it prints after a write calls `onChange`, so the desk is read again at once.
  */
-function spawnServer($: EngineInterface, home: string, script: string, onChange: () => void): Promise<string> {
+function spawnServer($: EngineInterface, home: string, script: string, onChange: (change: DeskChange) => void): Promise<string> {
   return new Promise(resolve => {
     void (async () => {
       let buffer = ''
@@ -53,7 +62,7 @@ function spawnServer($: EngineInterface, home: string, script: string, onChange:
             const line = buffer.slice(0, cut)
             buffer = buffer.slice(cut + 1)
             if (line.startsWith('listening ')) resolve(`http://127.0.0.1:${line.slice('listening '.length).trim()}/`)
-            else if (line.startsWith('changed ')) onChange()
+            else if (line.startsWith('changed ')) onChange(parseChange(line.slice('changed '.length)))
           }
         }
       } catch (error) {
@@ -69,7 +78,7 @@ function spawnServer($: EngineInterface, home: string, script: string, onChange:
  * The URL of the desk helper: one already running, else one started now; '' when python3 is missing or it does not
  * answer, and the browser desk then stays the read-only file.
  */
-export async function getDeskServer($: EngineInterface, onChange: () => void): Promise<string> {
+export async function getDeskServer($: EngineInterface, onChange: (change: DeskChange) => void): Promise<string> {
   const running = await findRunning($).catch(() => '')
   if (running) return running
   const home = await $.env.get('HOME')

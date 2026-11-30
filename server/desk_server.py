@@ -14,8 +14,9 @@ POST /draft {project, target, fields} runs a headless `claude -p` in the project
 mode and answers the fields it drafted: nothing is written, by Claude or by the helper. Its model is --draft-model, else
 $P2KIT_DRAFT_MODEL, else sonnet.
 
-stdout, read by the mod: `listening <port>` once, then `changed <project path>` per write.
-Each write also stamps ~/.claude/p2kit/desk-changed.json, so every session reads the forge again.
+stdout, read by the mod: `listening <port>` once, then `changed <scope> <project path>` per write, the scope `pm` when
+only .pm/ files changed and `forge` when the forge was written too: the mod reads the forge again only for the latter.
+Each write also stamps ~/.claude/p2kit/desk-changed.json, so every other session does the same.
 """
 
 import argparse
@@ -1369,8 +1370,15 @@ def preview_hash(preview):
     return hashlib.sha256(json.dumps(preview, sort_keys=True).encode()).hexdigest()
 
 
+# The previews whose action writes to the forge, not only to .pm/: after them the project's forge state is read again.
+FORGE_WRITES = ('assign', 'assign-many', 'issue-milestone', 'issue-create', 'package')
+
+
 def run_action(home, request, forge=None):
-    """Preview an action; with `confirm` equal to the preview's hash, apply it. Returns the answer and whether a file changed."""
+    """Preview an action; with `confirm` equal to the preview's hash, apply it.
+
+    Returns the answer and what the write touched: '' for a preview, 'forge' when it wrote to the forge, else 'pm'.
+    """
     if not isinstance(request, dict):
         raise ActionError('not an action')
     root = project_root(home, request.get('project'))
@@ -1415,10 +1423,11 @@ def run_action(home, request, forge=None):
     digest = preview_hash(preview)
     confirm = request.get('confirm')
     if confirm is None:
-        return {'preview': preview, 'hash': digest}, False
+        return {'preview': preview, 'hash': digest}, ''
     if confirm != digest:
         raise ActionError('changed since the preview: look at it again')
-    return {'applied': True, 'done': apply(), 'summary': preview['summary']}, True
+    scope = 'forge' if preview.get('kind') in FORGE_WRITES else 'pm'
+    return {'applied': True, 'done': apply(), 'summary': preview['summary'], 'scope': scope}, scope
 
 
 # ---------------------------------------------------------------- clock
@@ -1721,8 +1730,8 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, OSError, subprocess.SubprocessError) as error:
             return self.refuse(500, f'{type(error).__name__}: {error}')
         if changed:
-            mark_changed(self.server.home, request['project'])
-            print('changed ' + request['project'], flush=True)
+            mark_changed(self.server.home, request['project'], changed)
+            print(f"changed {changed} {request['project']}", flush=True)
         return self.answer(200, result)
 
 
@@ -1746,13 +1755,24 @@ def write_info(home, server):
     os.replace(path + '.tmp', path)
 
 
-def mark_changed(home, project):
-    """Stamps the last write, `{ at, project }` with `at` in epoch ms: a session whose read is older reads the forge again."""
+def mark_changed(home, project, scope='forge'):
+    """Stamps the last write, `{ at, project, scope, forgeAt }` with times in epoch ms; `forgeAt` keeps, per project, its last
+    write to the forge: a session whose read is older reads that project's forge again, and only .pm/ for the others."""
     folder = os.path.join(home, DESK_DIR)
     os.makedirs(folder, exist_ok=True)
     path = os.path.join(folder, CHANGED_FILE)
+    at = int(time.time() * 1000)
+    try:
+        with open(path) as handle:
+            forge_at = json.load(handle).get('forgeAt') or {}
+    except (OSError, ValueError, AttributeError):
+        forge_at = {}
+    if not isinstance(forge_at, dict):
+        forge_at = {}
+    if scope == 'forge':
+        forge_at[project] = at
     with open(path + '.tmp', 'w') as handle:
-        json.dump({'at': int(time.time() * 1000), 'project': project}, handle)
+        json.dump({'at': at, 'project': project, 'scope': scope, 'forgeAt': forge_at}, handle)
     os.replace(path + '.tmp', path)
 
 

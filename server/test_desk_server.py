@@ -300,6 +300,12 @@ class RegisterAdd(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.p.root, '.pm', 'registers', 'issues.yaml')))
         self.assertFalse(os.path.exists(os.path.join(self.p.root, '.pm', 'registers', 'risks.yaml')))
 
+    def test_a_write_to_pm_only_is_scoped_pm(self):
+        base = {'project': self.p.root, 'kind': 'log-add', 'type': 'note', 'text': 'a note'}
+        answer, _ = ds.run_action(self.p.home, base)
+        result, changed = ds.run_action(self.p.home, {**base, 'confirm': answer['hash']})
+        self.assertEqual((result['scope'], changed), ('pm', 'pm'))
+
     def test_a_preview_writes_nothing_and_a_change_after_it_is_refused(self):
         answer, changed = ds.run_action(self.p.home, {'project': self.p.root, 'kind': 'log-add', 'type': 'note', 'text': 'a note'})
         self.assertFalse(changed)
@@ -324,6 +330,16 @@ class ChangedStamp(unittest.TestCase):
                 stamp = json.load(handle)
             self.assertEqual(stamp['project'], '/p')
             self.assertGreaterEqual(stamp['at'], before)
+
+    def test_the_stamp_keeps_each_projects_last_forge_write(self):
+        with tempfile.TemporaryDirectory() as home:
+            ds.mark_changed(home, '/a', 'forge')
+            ds.mark_changed(home, '/b', 'pm')
+            with open(os.path.join(home, ds.DESK_DIR, ds.CHANGED_FILE)) as handle:
+                stamp = json.load(handle)
+            self.assertEqual((stamp['project'], stamp['scope']), ('/b', 'pm'))
+            self.assertEqual(list(stamp['forgeAt']), ['/a'])
+            self.assertLessEqual(stamp['forgeAt']['/a'], stamp['at'])
 
 
 class SharedCases(unittest.TestCase):
@@ -417,6 +433,7 @@ class Package(unittest.TestCase):
         self.assertEqual([(i['ref'], i['milestone']) for i in preview['others']], [('PR #18', 'Old')])
         self.assertEqual([s['ref'] for s in preview['skipped']], ['#20', '#99'])
         self.assertEqual(result['done'], ['milestone Login created', '#12 assigned', 'PR #18 assigned', 'WP-02 written'])
+        self.assertEqual(result['scope'], 'forge')
         self.assertIn(('PATCH', 'repos/o/r/issues/18', {'milestone': 9}), self.forge.calls)
         self.assertEqual(self.p.read('.pm/work-packages/WP-02.md'),
                          '---\nid: WP-02\ntitle: Login\nproduct: work-package\nstage: 2\nstatus: draft\nmilestone: Login\n---\n\n'

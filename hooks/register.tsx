@@ -11,8 +11,10 @@ import { getBoardLanes } from './lanes'
 import { getItemRef } from './repos'
 import { getItemProgress, getMilestonePackage } from './milestones'
 import { getWorkThemes, loadProjects } from './project'
+import type { Forced } from './project'
 import { getAttentionRisks, getRiskResponseLine, getRiskState, isRiskCovered } from './risks'
 import { getDeskServer } from './server'
+import type { DeskChange } from './server'
 import { toSnapshot } from './snapshot'
 
 const PANE = 'p2kit-desk'
@@ -135,14 +137,20 @@ async function writeBoard($: EngineInterface): Promise<void> {
 /** Opens the browser board, written afresh first: served by the desk helper when python3 runs it, else the read-only file. */
 async function openBoard($: EngineInterface): Promise<void> {
   await writeBoard($)
-  const url = await getDeskServer($, () => void reloadAfterWrite($))
+  const url = await getDeskServer($, change => void reloadAfterWrite($, getChangeForce(change)))
   await openFile($, url || await getBoardPath($))
 }
 
-/** Reads the projects again after the helper wrote a file, once any refresh under way is over: the page waits for it. */
-async function reloadAfterWrite($: EngineInterface): Promise<void> {
+/** What a read takes past the forge caches after a write: the forge of the project it wrote to, nothing for a .pm/ write. */
+const getChangeForce = (change: DeskChange): Forced => ({ paths: change.scope === 'forge' ? [change.path] : [] })
+
+/**
+ * Reads the projects again after a write, once any refresh under way is over: the page waits for it. A .pm/ write needs
+ * no forge read (its cache is keyed by the work packages' links), a forge write only that project's.
+ */
+async function reloadAfterWrite($: EngineInterface, forced: Forced = false): Promise<void> {
   for (let waited = 0; (await read($, meta)).isLoading && waited < REFRESH_MS; waited += 1000) await $.clock.sleep(1000)
-  await reload($, true)
+  await reload($, forced)
 }
 
 /** "WP-03 Title" when the file is under .pm/, else the path: what a confirmation names. */
@@ -172,7 +180,7 @@ async function editFromPane($: EngineInterface, path: string, summary: string, e
   }
   await $.fs.write(path, change.text)
   $.ui.toast(`${summary}: done`)
-  await reload($, true)
+  await reloadAfterWrite($)
 }
 
 const HORIZON_CHOICES = [['Now', 'now'], ['Next', 'next'], ['Later', 'later'], ['Off the roadmap', '']] as const
@@ -196,33 +204,48 @@ async function moveFromPane($: EngineInterface, p: Project, wp: WorkPackage): Pr
     const placed = placeWp(files, wp.id, chosen[1])
     for (const one of placed.files) await $.fs.write(paths.get(one.id)!, one.text)
     $.ui.toast(`${placed.summary}: done`)
-    await reload($, true)
+    await reloadAfterWrite($)
   } catch (error) {
     $.ui.toast(`${wp.id}: ${error instanceof EditError ? error.message : String(error)}`)
   }
 }
 
-/** When the desk helper last wrote, in epoch ms; 0 when it never did or the stamp cannot be read. */
-async function getChangedAt($: EngineInterface): Promise<number> {
+/**
+ * The projects whose forge a desk write touched after `since` (epoch ms), from the helper's stamp: `{ forgeAt }` per project;
+ * a stamp of before the scope names its one project, one of before the project forces everything. None when unreadable.
+ */
+async function getStaleForge($: EngineInterface, since: number): Promise<Forced> {
   try {
-    const at = (JSON.parse(await $.fs.read(`${await $.env.get('HOME')}/${CHANGED_PATH}`)) as { at?: unknown }).at
-    return typeof at === 'number' ? at : 0
+    const stamp = JSON.parse(await $.fs.read(`${await $.env.get('HOME')}/${CHANGED_PATH}`)) as { at?: unknown; project?: unknown; forgeAt?: unknown }
+    if (stamp.forgeAt && typeof stamp.forgeAt === 'object') {
+      return { paths: Object.entries(stamp.forgeAt as Record<string, unknown>).filter(([, at]) => typeof at === 'number' && at > since).map(([path]) => path) }
+    }
+    if (typeof stamp.at !== 'number' || stamp.at <= since) return false
+    return typeof stamp.project === 'string' ? { paths: [stamp.project] } : true
   } catch {
-    return 0
+    return false
   }
 }
 
+/** Both reads' worth: everything when either forces everything, else the union of their projects. */
+function mergeForced(one: Forced, other: Forced): Forced {
+  if (one === true || other === true) return true
+  const paths = [...(one ? one.paths : []), ...(other ? other.paths : [])]
+  return paths.length ? { paths: [...new Set(paths)] } : false
+}
+
 /**
- * Reads every registered project again. Forced as well when the desk helper wrote after this session's last read: only the
- * session that started the helper hears its `changed`, and every other one would write its cached forge state over the change.
+ * Reads every registered project again. A desk write to a project's forge made after this session's last read — heard here
+ * or stamped by another session's helper — forces that project's forge read: every other session would otherwise write
+ * its cached forge state over the change. `true` forces every forge read (the Refresh button).
  */
-async function reload($: EngineInterface, isForced = false): Promise<{ count: number; errors: string[] }> {
+async function reload($: EngineInterface, forced: Forced = false): Promise<{ count: number; errors: string[] }> {
   const state = await read($, meta)
   if (state.isLoading) return { count: (await read($, projects)).length, errors: [] }
-  const isStale = state.refreshedAt > 0 && (await getChangedAt($)) > state.refreshedAt
+  const stale = state.refreshedAt > 0 ? await getStaleForge($, state.refreshedAt) : false
   await update($, meta, now => ({ ...now, isLoading: true }))
   try {
-    const found = await loadProjects($, isForced || isStale)
+    const found = await loadProjects($, mergeForced(forced, stale))
     await update($, projects, () => found.projects)
     const refreshedAt = await $.clock.now()
     await update($, meta, () => ({ refreshedAt, errors: found.errors, isLoading: false }))
