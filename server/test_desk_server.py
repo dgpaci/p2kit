@@ -4,6 +4,7 @@ import http.client
 import io
 import json
 import os
+import re
 import tempfile
 import threading
 import unittest
@@ -947,8 +948,8 @@ class FakeClaude:
         self.answer, self.code, self.stdout, self.stderr, self.error = answer, code, stdout, stderr, error
         self.calls = []
 
-    def __call__(self, command, cwd, prompt, timeout):
-        self.calls.append({'command': command, 'cwd': cwd, 'prompt': prompt, 'timeout': timeout})
+    def __call__(self, command, cwd, prompt, timeout, token=None):
+        self.calls.append({'command': command, 'cwd': cwd, 'prompt': prompt, 'timeout': timeout, 'token': token})
         if self.error:
             raise self.error
         return self.code, self.stdout if self.stdout is not None else json.dumps(self.answer), self.stderr
@@ -973,6 +974,7 @@ class Draft(unittest.TestCase):
         self.p.temp.cleanup()
 
     def draft(self, target, fields, fake, **options):
+        options.setdefault('token', lambda: None)
         return ds.run_draft(self.p.home, {'project': self.p.root, 'target': target, 'fields': fields}, run=fake, claude='/bin/claude', day='2026-11-27', **options)
 
     def test_an_issue_draft_runs_claude_read_only_in_the_project_with_its_skill_and_schema(self):
@@ -1043,7 +1045,7 @@ class Draft(unittest.TestCase):
     def test_errors_are_clear_and_nothing_is_drafted(self):
         cases = [
             (FakeClaude(claude_answer({}, is_error=True, result='API Error: overloaded')), 'Claude answered with an error: API Error: overloaded'),
-            (FakeClaude(code=1, stdout='', stderr='Invalid API key'), 'Claude answered no JSON (exit 1): Invalid API key'),
+            (FakeClaude(code=1, stdout='', stderr='Segmentation fault'), 'Claude answered no JSON (exit 1): Segmentation fault'),
             (FakeClaude(claude_answer(None)), 'Claude returned no fields'),
             (FakeClaude(claude_answer({'category': 'menace'})), 'Claude returned no usable field'),
             (FakeClaude(error=FileNotFoundError('no such file')), 'claude did not start: no such file'),
@@ -1052,6 +1054,28 @@ class Draft(unittest.TestCase):
             with self.assertRaises(ds.ActionError) as caught:
                 self.draft('risk', {'title': 'x'}, fake)
             self.assertEqual(str(caught.exception), message)
+
+    def test_a_failed_sign_in_asks_for_the_claude_token(self):
+        # wf:contract: A draft whose headless Claude cannot sign in answers SignInError, which the page turns into the token field.
+        cases = [FakeClaude(claude_answer({}, is_error=True, result='Failed to authenticate: this login reached its time limit')),
+                 FakeClaude(code=1, stdout='', stderr='Invalid API key · Please run /login')]
+        for fake in cases:
+            with self.assertRaises(ds.SignInError) as caught:
+                self.draft('risk', {'title': 'x'}, fake)
+            self.assertEqual(str(caught.exception), 'Claude could not sign in for the desk: set a Claude token.')
+
+    def test_the_draft_runs_with_the_desks_token(self):
+        fake = FakeClaude(claude_answer({'title': 't'}))
+        self.draft('risk', {'title': 'x'}, fake, token=lambda: 'sk-ant-oat01-abc')
+        self.assertEqual(fake.calls[0]['token'], 'sk-ant-oat01-abc')
+        self.assertNotIn('sk-ant-oat01-abc', ' '.join(fake.calls[0]['command']))
+        process = unittest.mock.Mock(pid=1, returncode=0)
+        process.communicate.return_value = ('{}', '')
+        with unittest.mock.patch.object(ds.subprocess, 'Popen', return_value=process) as popen:
+            ds.run_claude(['claude', '-p'], self.p.root, 'prompt', 120, 'sk-ant-oat01-abc')
+            self.assertEqual(popen.call_args.kwargs['env'][ds.TOKEN_VARIABLE], 'sk-ant-oat01-abc')
+            ds.run_claude(['claude', '-p'], self.p.root, 'prompt', 120)
+            self.assertIsNone(popen.call_args.kwargs['env'])
 
     def test_claude_missing_and_bad_requests_are_refused_before_any_run(self):
         fake = FakeClaude(claude_answer({'title': 't'}))
@@ -1198,3 +1222,50 @@ class Server(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class FakeKeychain:
+    """`security` with one generic password per service: records each call, stdin included."""
+
+    def __init__(self, missing=False):
+        self.items, self.calls, self.missing = {}, [], missing
+
+    def __call__(self, arguments, stdin=None):
+        self.calls.append((arguments, stdin))
+        if self.missing:
+            return None
+        if arguments == ['-i']:
+            match = re.match(r'add-generic-password -U -a "[^"]*" -s "([^"]+)" -w "([^"]*)"\n$', stdin)
+            self.items[match.group(1)] = match.group(2)
+            return 0, ''
+        service = arguments[arguments.index('-s') + 1]
+        if arguments[0] == 'find-generic-password':
+            return (0, self.items[service] + '\n') if service in self.items else (44, '')
+        return (0, '') if self.items.pop(service, None) else (44, '')
+
+
+class ClaudeToken(unittest.TestCase):
+    """The Claude token of the desk: kept in the Keychain, handed to `security` on stdin, never on a command line."""
+
+    TOKEN = 'sk-ant-oat01-' + 'x' * 40
+
+    def test_set_reads_back_and_clear(self):
+        # wf:contract: POST /claude-token {op: set, token} stores it as the generic password p2kit-claude-token; {op: clear} removes it.
+        keychain = FakeKeychain()
+        self.assertEqual(ds.token_state(keychain, {}), {'set': False, 'source': None})
+        self.assertEqual(ds.run_token({'op': 'set', 'token': '  ' + self.TOKEN + '\n'}, keychain, {}), {'set': True, 'source': 'keychain'})
+        self.assertEqual(ds.stored_token(keychain), self.TOKEN)
+        for arguments, stdin in keychain.calls:
+            self.assertNotIn(self.TOKEN, ' '.join(arguments))
+        self.assertIn(self.TOKEN, next(stdin for arguments, stdin in keychain.calls if arguments == ['-i']))
+        self.assertEqual(ds.run_token({'op': 'clear'}, keychain, {}), {'set': False, 'source': None})
+        self.assertEqual(ds.token_state(keychain, {ds.TOKEN_VARIABLE: 'from-env'}), {'set': True, 'source': 'environment'})
+
+    def test_bad_requests_and_no_keychain_are_refused(self):
+        keychain = FakeKeychain()
+        for request in ({'op': 'show'}, {'op': 'set', 'token': 'short'}, {'op': 'set', 'token': self.TOKEN + '" -s other'}, {'op': 'set', 'token': 3}, []):
+            with self.assertRaises(ds.ActionError):
+                ds.run_token(request, keychain, {})
+        self.assertEqual(keychain.calls, [])
+        with self.assertRaisesRegex(ds.ActionError, 'no macOS Keychain here'):
+            ds.run_token({'op': 'set', 'token': self.TOKEN}, FakeKeychain(missing=True), {})

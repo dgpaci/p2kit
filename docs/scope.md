@@ -72,6 +72,7 @@ shown again.
     lines at the end of the register, its free text on one line in quotes.
   - *Draft with Claude* runs `claude -p` in the project's folder with only the `Skill` and `Read`
     tools: Claude can write nothing, and the helper writes nothing for it — it only fills the dialog.
+    Its Claude token stays in the macOS Keychain and goes only to `claude -p`, never back to the page.
   - It serves a project's Markdown documents as read-only HTML pages (`GET /doc`): only `.md`
     files inside a registered project, rendered with every tag escaped and scripts blocked.
   - It assigns only the logins of `team.people`, gives a Daily Log action only an owner named in

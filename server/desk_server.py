@@ -16,7 +16,9 @@ GET /clock answers the desk clock and today's logged minutes per project; POST /
 clock and the time log in the real home when --home is a desk of its own (the dev desk).
 POST /draft {project, target, fields} runs a headless `claude -p` in the project's folder with the target's skill in draft
 mode and answers the fields it drafted: nothing is written, by Claude or by the helper. Its model is --draft-model, else
-$P2KIT_DRAFT_MODEL, else sonnet.
+$P2KIT_DRAFT_MODEL, else sonnet. It signs in with the Claude token of the desk, else whatever the CLI itself holds.
+GET /claude-token answers whether a Claude token is set; POST /claude-token {op: set|clear, token} keeps it in the macOS
+Keychain (generic password `p2kit-claude-token`), handed to `security` on stdin and to `claude -p` only, never to the page.
 
 stdout, read by the mod: `listening <port>` once, then `changed <scope> <project path>` per write, the scope `pm` when
 only .pm/ files changed and `forge` when the forge was written too: the mod reads the forge again only for the latter.
@@ -24,6 +26,7 @@ Each write also stamps ~/.claude/p2kit/desk-changed.json, so every other session
 """
 
 import argparse
+import getpass
 import hashlib
 import json
 import math
@@ -93,10 +96,20 @@ MAX_LINE = 500
 DRAFT_SKILLS = {'issue': 'pm-issue', 'risk': 'pm-risk', 'problem': 'pm-problem', 'log': 'pm-log'}
 DRAFT_MODEL = 'sonnet'
 DRAFT_TIMEOUT = 120
+# The Claude token of the desk (`claude setup-token`, valid a year), in the login Keychain; the variable `claude -p` reads it from.
+TOKEN_SERVICE = 'p2kit-claude-token'
+TOKEN_VARIABLE = 'CLAUDE_CODE_OAUTH_TOKEN'
+TOKEN_TEXT = re.compile(r'^[A-Za-z0-9._~+/=-]{20,400}$')
+# What a headless Claude says when it cannot sign in: the page then asks for the token.
+SIGN_IN_FAILED = re.compile(r'authenticat|api key|oauth|/login|logged in|setup-token', re.IGNORECASE)
 
 
 class ActionError(Exception):
     """A refused action: the message is shown to the user as it is."""
+
+
+class SignInError(ActionError):
+    """A draft refused because the headless Claude could not sign in: the page offers to set the Claude token."""
 
 
 # ---------------------------------------------------------------- YAML subset
@@ -1832,9 +1845,57 @@ def claude_path():
     return None
 
 
-def run_claude(command, cwd, prompt, timeout):
-    """Runs the headless Claude; on timeout kills it and whatever it started. Returns (exit code, stdout, stderr)."""
-    process = subprocess.Popen(command, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+def keychain(arguments, stdin=None):
+    """Runs `security`; (exit code, stdout), or None where there is no `security` (not macOS)."""
+    try:
+        done = subprocess.run(['security', *arguments], input=stdin, capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return done.returncode, done.stdout
+
+
+def stored_token(run=keychain):
+    """The Claude token kept in the Keychain; None when none is."""
+    done = run(['find-generic-password', '-a', getpass.getuser(), '-s', TOKEN_SERVICE, '-w'])
+    token = done[1].strip() if done and done[0] == 0 else ''
+    return token or None
+
+
+def token_state(run=keychain, environ=os.environ):
+    """Whether a draft has a Claude token: {set, source}, the source `keychain` or `environment` (the helper's own)."""
+    if stored_token(run):
+        return {'set': True, 'source': 'keychain'}
+    return {'set': bool(environ.get(TOKEN_VARIABLE)), 'source': 'environment' if environ.get(TOKEN_VARIABLE) else None}
+
+
+def run_token(request, run=keychain, environ=os.environ):
+    """`{op: set, token}` keeps the token in the Keychain, `{op: clear}` removes it. The token goes to `security` on stdin,
+    never on a command line. Returns the state after."""
+    if not isinstance(request, dict) or request.get('op') not in ('set', 'clear'):
+        raise ActionError('a Claude token is set or cleared')
+    if request['op'] == 'set':
+        token = request.get('token')
+        token = token.strip() if isinstance(token, str) else ''
+        if not TOKEN_TEXT.match(token):
+            raise ActionError('not a Claude token: paste the one `claude setup-token` printed')
+        done = run(['-i'], f'add-generic-password -U -a "{getpass.getuser()}" -s "{TOKEN_SERVICE}" -w "{token}"\n')
+        if done is None:
+            raise ActionError(f'no macOS Keychain here: set {TOKEN_VARIABLE} in the environment of the desk helper')
+        if done[0] != 0 or stored_token(run) != token:
+            raise ActionError('the Keychain did not keep the token')
+    else:
+        done = run(['delete-generic-password', '-a', getpass.getuser(), '-s', TOKEN_SERVICE])
+        if done is None:
+            raise ActionError('no macOS Keychain here: nothing to clear')
+    return token_state(run, environ)
+
+
+def run_claude(command, cwd, prompt, timeout, token=None):
+    """Runs the headless Claude, signed in with `token` when given; on timeout kills it and whatever it started.
+    Returns (exit code, stdout, stderr)."""
+    env = dict(os.environ, **{TOKEN_VARIABLE: token}) if token else None
+    process = subprocess.Popen(command, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                               start_new_session=True)
     try:
         out, err = process.communicate(prompt, timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -1847,7 +1908,14 @@ def run_claude(command, cwd, prompt, timeout):
     return process.returncode, out, err
 
 
-def run_draft(home, request, model=DRAFT_MODEL, run=run_claude, claude=None, timeout=DRAFT_TIMEOUT, day=None):
+def signed_out(message):
+    """Raises SignInError when the headless Claude's error says it could not sign in."""
+    if SIGN_IN_FAILED.search(message):
+        sys.stderr.write('p2kit desk: draft sign-in failed: ' + message.strip()[:300] + '\n')
+        raise SignInError('Claude could not sign in for the desk: set a Claude token.')
+
+
+def run_draft(home, request, model=DRAFT_MODEL, run=run_claude, claude=None, timeout=DRAFT_TIMEOUT, day=None, token=stored_token):
     """`{project, target, fields}`: a headless Claude drafts the fields of a dialog with the target's skill. Nothing is written,
     by Claude or by the helper. Returns {fields, dropped, remarks, model, seconds, cost}."""
     if not isinstance(request, dict):
@@ -1866,16 +1934,19 @@ def run_draft(home, request, model=DRAFT_MODEL, run=run_claude, claude=None, tim
     people = project_people(root) if target == 'log' else []
     started = time.monotonic()
     try:
-        code, out, err = run(draft_command(claude, target, people, model), root, draft_prompt(target, fields, day or time.strftime('%Y-%m-%d')), timeout)
+        code, out, err = run(draft_command(claude, target, people, model), root, draft_prompt(target, fields, day or time.strftime('%Y-%m-%d')), timeout,
+                             token())
     except OSError as error:
         raise ActionError(f'claude did not start: {error}') from None
     seconds = round(time.monotonic() - started)
     try:
         answer = json.loads(out)
     except ValueError:
+        signed_out(err)
         raise ActionError('Claude answered no JSON' + (f' (exit {code}): ' + err.strip()[-300:] if err.strip() else f' (exit {code})')) from None
     if not isinstance(answer, dict) or answer.get('is_error'):
         result = answer.get('result') if isinstance(answer, dict) else ''
+        signed_out(str(result or ''))
         raise ActionError('Claude answered with an error: ' + (str(result or answer.get('subtype') or '')[:300] if isinstance(answer, dict) else 'not an object'))
     data = answer.get('structured_output')
     if not isinstance(data, dict):
@@ -1937,6 +2008,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.answer(200, {'ok': True, 'pid': os.getpid()})
         if self.path == '/clock':
             return self.answer(200, clock_state(self.server.home, logs=self.server.logs))
+        if self.path == '/claude-token':
+            return self.answer(200, token_state())
         # A document of a project, rendered from Markdown: a read, like the page, so it needs our Host and no token.
         url = urllib.parse.urlsplit(self.path)
         if url.path == '/doc':
@@ -1961,7 +2034,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.refuse(403, 'token')
         if (self.headers.get('Content-Type') or '').split(';')[0].strip() != 'application/json':
             return self.refuse(415, 'json only')
-        if self.path not in ('/action', '/open', '/clock', '/draft', '/timesheet', '/commit'):
+        if self.path not in ('/action', '/open', '/clock', '/draft', '/timesheet', '/commit', '/claude-token'):
             return self.refuse(404, 'not found')
         length = int(self.headers.get('Content-Length') or 0)
         if length <= 0 or length > MAX_BODY:
@@ -1976,6 +2049,8 @@ class Handler(BaseHTTPRequestHandler):
             # A draft writes nothing and may take a minute or two: outside the lock, so the desk's actions go on meanwhile.
             if self.path == '/draft':
                 return self.answer(200, run_draft(self.server.home, request, self.server.draft_model))
+            if self.path == '/claude-token':
+                return self.answer(200, run_token(request))
             with self.server.lock:
                 if self.path == '/timesheet':
                     result, changed = run_timesheet(self.server.home, request, self.server.logs)
@@ -1983,6 +2058,8 @@ class Handler(BaseHTTPRequestHandler):
                     result, changed = run_commit(self.server.home, request)
                 else:
                     result, changed = run_action(self.server.home, request)
+        except SignInError as error:
+            return self.answer(409, {'error': str(error), 'signIn': True})
         except ActionError as error:
             return self.refuse(409, str(error))
         except (ValueError, OSError, subprocess.SubprocessError) as error:

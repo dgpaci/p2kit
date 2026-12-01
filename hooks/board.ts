@@ -188,6 +188,9 @@ button.primary, button.btn-primary { background: var(--on); border-color: var(--
 .board-head { display: flex; align-items: center; gap: 12px; margin: 12px 0; }
 .desk-head { display: flex; justify-content: space-between; align-items: center; gap: 8px 12px; flex-wrap: wrap; }
 .head-side { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.token-form { margin: 8px 0; }
+.token-row { display: flex; gap: 8px; }
+.token-row input { flex: 1; min-width: 0; }
 .clock { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
 .clock-form { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 10px; align-items: center; margin: 10px 0; }
 .clock-form select { width: 100%; min-width: 0; }
@@ -327,7 +330,7 @@ const skillLink = (p, skill, args) => p.linkBase + encodeURIComponent('[p2kit] U
 async function post(body, path = '/action') {
   const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-P2kit-Token': server.token }, body: JSON.stringify(body) })
   const answer = await res.json().catch(() => ({ error: 'HTTP ' + res.status }))
-  if (!res.ok) throw new Error(answer.error || 'HTTP ' + res.status)
+  if (!res.ok) throw Object.assign(new Error(answer.error || 'HTTP ' + res.status), { signIn: Boolean(answer.signIn) })
   return answer
 }
 // The desk clock (server/timelog.py): the PM's own time on a project, an issue of it or a meeting, appended to the local time
@@ -754,6 +757,7 @@ function draftControl(p, draft) {
     clearInterval(timer)
     if (document.getElementById('dialog') !== dialog) return
     button.disabled = false
+    if (failure && failure.signIn) return status.replaceChildren(el('span', { className: 'err', textContent: 'Not drafted: ' + failure.message }), tokenForm(() => button.onclick()))
     if (failure) return say('err', 'Not drafted: ' + failure.message)
     Object.entries(answer.fields).forEach(([key, value]) => setField(draft.controls[key], value))
     say('dim', 'Drafted by Claude (' + answer.model + ') in ' + answer.seconds + ' s' + (answer.cost === null ? '' : ' · $' + answer.cost.toFixed(2))
@@ -761,6 +765,39 @@ function draftControl(p, draft) {
   }
   return { button, status }
 }
+// The Claude token of the desk: Draft with Claude runs claude -p, which signs in with it. Pasted once (claude setup-token, valid
+// a year), the helper keeps it in the macOS Keychain and hands it only to claude -p: the page sends it once and never reads it back.
+let tokenState = null
+async function readToken() {
+  if (!server) return
+  try { tokenState = await fetch('/claude-token', { cache: 'no-store' }).then(r => r.json()) } catch (error) { return }
+  if (!dialogOpen) draw()
+}
+// The token field and Save; once saved, then() runs (the draft again, or the dialog closed).
+function tokenForm(then) {
+  const input = el('input', { type: 'password', placeholder: 'paste the token of claude setup-token', autocomplete: 'off' })
+  const note = el('p', { className: 'dim', textContent: 'Run claude setup-token in a terminal and paste the token it prints: kept in the macOS Keychain, used only by Draft with Claude.' })
+  const save = el('button', { className: 'primary', textContent: 'Save token' })
+  save.onclick = async () => {
+    save.disabled = true
+    try { tokenState = await post({ op: 'set', token: input.value }, '/claude-token') } catch (error) { save.disabled = false; return Object.assign(note, { className: 'err', textContent: error.message }) }
+    then()
+  }
+  input.onkeydown = e => { if (e.key === 'Enter') save.onclick() }
+  return el('div', { className: 'token-form' }, note, el('div', { className: 'token-row' }, input, save))
+}
+function tokenDialog() {
+  const clear = async () => {
+    try { tokenState = await post({ op: 'clear' }, '/claude-token') } catch (error) { return failed(box, 'Not removed', error) }
+    closeDialog()
+  }
+  const state = !tokenState ? 'Unknown.' : tokenState.source === 'keychain' ? 'Set, in the macOS Keychain.'
+    : tokenState.source === 'environment' ? 'From CLAUDE_CODE_OAUTH_TOKEN of the helper: one saved here takes its place.' : 'Not set: Draft with Claude uses the login of the claude CLI.'
+  const box = openDialog('Claude token', el('p', { textContent: state }), tokenForm(closeDialog),
+    buttons(closeButton('Cancel'), tokenState && tokenState.source === 'keychain' ? el('button', { textContent: 'Remove', onclick: clear }) : null))
+}
+const tokenButton = () => server ? el('button', { className: 'act' + (tokenState && !tokenState.set ? ' warn' : ''), textContent: tokenState && tokenState.set ? 'Claude token ✓' : 'Claude token',
+  title: 'the token Draft with Claude signs in with', onclick: tokenDialog }) : null
 // Log: one entry of the Daily Log, source manual; an action may carry an owner and a due day.
 const LOG_ENTRY_KINDS = ['decision', 'action', 'problem', 'event', 'note']
 function logDialog(p) {
@@ -1035,7 +1072,7 @@ const shaNote = n => el('div', {}, el('span', { className: 'mono', textContent: 
 
 function overview() {
   return [
-    el('div', { className: 'desk-head' }, el('h1', { textContent: 'Project desk' }), clockBar()),
+    el('div', { className: 'desk-head' }, el('h1', { textContent: 'Project desk' }), el('div', { className: 'head-side' }, tokenButton(), clockBar())),
     el('p', { className: 'dim', textContent: data.projects.length + ' projects · updated ' + new Date(data.refreshedAt).toLocaleString() }),
     ...data.errors.map(e => el('p', { className: 'err', textContent: e })),
     ...data.projects.map(p => el('div', { className: 'project' },
@@ -1663,6 +1700,7 @@ addEventListener('resize', () => { clearTimeout(tidyTimer); tidyTimer = setTimeo
 
 draw()
 readClock()
+readToken()
 // The page redraws in place on the desk the session wrote, keeping the selections and the filters. An open dialog holds it,
 // and so do a drag in progress and a field being typed in, which a redraw would take the focus from.
 const isTyping = () => { const n = document.activeElement; return Boolean(n) && ['INPUT', 'TEXTAREA', 'SELECT'].includes(n.tagName) && n.type !== 'checkbox' }

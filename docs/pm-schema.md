@@ -886,6 +886,18 @@ billed to the user's Claude account: the model is `--draft-model` of the helper,
 `$P2KIT_DRAFT_MODEL`, else `sonnet` (`haiku` is the cheap one). A draft runs outside the lock of the
 actions, so the desk keeps working while it runs; closing the dialog drops its late answer.
 
+**Claude token.** The headless Claude signs in with the token of the desk when one is set, else with
+the `claude` CLI's own login — which the Desktop app does not provide and which expires. A draft whose
+Claude cannot sign in answers a 409 with `signIn: true`, and the dialog shows a token field: the token
+`claude setup-token` prints (valid a year), saved with *Save token*, after which the draft runs again.
+*Claude token* in the desk head shows whether one is set, replaces it or removes it.
+`GET /claude-token` answers `{ set, source }` (`keychain`, `environment` for an inherited
+`CLAUDE_CODE_OAUTH_TOKEN`, or null); `POST /claude-token { op: 'set', token } | { op: 'clear' }` keeps
+it in the macOS login Keychain as the generic password `p2kit-claude-token`, handed to `security` on
+stdin, never on a command line. The helper passes it to `claude -p` only, as `CLAUDE_CODE_OAUTH_TOKEN`:
+the page sends it once and never reads it back, and it is never written to `.pm/` or a log. Without a
+Keychain (not macOS), set `CLAUDE_CODE_OAUTH_TOKEN` in the helper's environment.
+
 **Browser page.** `server/desk_server.py`, standard-library Python 3, serves the page on
 `127.0.0.1` at a random port. The mod starts it on *Open in browser* (or reuses one another session
 started) and writes nothing else; the helper writes `~/.claude/p2kit/desk-server.json`
