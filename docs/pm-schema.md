@@ -687,7 +687,8 @@ forge-desk the developer's sessions, and `/pm-log` reads all of it.
 
 An interval belongs to a project when its `remote` is the project's origin, or with no `remote`
 when its `project` is the project's folder. A line that does not read (bad JSON, `end` before
-`start`, a `ref` that is not `#<n>`) is reported and skipped.
+`start`, a `ref` that is not `#<n>`) is reported and skipped; a line whose `end` equals its `start` (a turn of
+no length) is skipped silently.
 
 **The desk clock.** On the browser desk (with the helper), *⏱ Start clock* records the PM's own time on
 a project, one of its open issues, or a meeting (`kind: desk` or `meeting`). One clock runs at a
@@ -732,10 +733,13 @@ entries:
 - The helper `server/timesheet.py` does the arithmetic, never the skill: `show` drafts a day with a
   hash, `write` writes the draft only while the log still gives that hash, and replaces a day already
   written only with `--replace` and never once sent; `push` sends to Forgejo the lines not yet sent.
-  The time log is read across every project: where intervals overlap, the time counts once, for
-  declared time first (a `p2kit-manual` entry, then the desk clock `p2kit-desk`, then any other
-  source), then for the interval on an issue before one on the project, then for the latest started,
-  and the draft lists the overlaps. A day is not written while the desk clock runs on the project and
+  The time log is read across every project. The PM's own time counts once: where its intervals
+  overlap, the time goes to declared time first (a `p2kit-manual` entry, then the desk clock
+  `p2kit-desk`, then any other source), then to the interval on an issue before one on the project,
+  then to the latest started, and the draft lists the overlaps. A Claude turn (`source: forge-desk`)
+  is never cut: parallel sessions are parallel work, so each counts in full on its project and issue,
+  beside the PM's time and beside each other. A day's total can then exceed its elapsed hours, *Effort*
+  includes those hours, and `push` sends them like any other issue line. A day is not written while the desk clock runs on the project and
   started on that day or before it (`clockRunning`); a clock started on a later day leaves it free, so
   yesterday's time is written while today's clock runs.
 
