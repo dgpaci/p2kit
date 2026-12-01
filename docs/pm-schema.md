@@ -891,8 +891,11 @@ session idle 15 minutes ends; at most four run, the oldest closed first.
 Claude writes each write as a fenced `p2kit-action` block holding one JSON object: `log-add`,
 `risk-add`, `problem-add`, `issue-create` as for *Preview* above, or `{ kind: 'timesheet', date }`. The
 helper previews it with its own rules — the action's preview, or `server/timesheet.py show` for the
-day — and emits a `proposal { id, summary, route: 'action' | 'timesheet', request, preview | timesheet }`;
+day — and emits a `proposal { id, summary, route: 'action' | 'timesheet', request, preview | timesheet, queued }`;
 a block that is no JSON, of another kind or refused by the rules goes back to Claude, which corrects it.
+An entry of a register with open proposals before it is previewed as if they were written, so the ids run
+in sequence (D-119, D-120, …), and is `queued`: its Yes is disabled until those have their answer. After
+each Yes or No the open proposals are previewed again and emitted with the same `id`.
 The page shows each proposal as a card with its preview: *Yes, write it* posts `request` to `/action`
 (it carries the preview's `confirm` hash) or `/timesheet` (`op: write` with the draft's hash) — the
 ordinary paths, with their lock and their refusal of a changed file — then `{ op: 'verdict', id,

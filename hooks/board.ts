@@ -183,6 +183,7 @@ tr.checked td { background: color-mix(in srgb, var(--on) 8%, transparent); }
 .group-head { padding: 6px 12px; background: var(--chip); font-size: 13px; border-top: 1px solid var(--line); }
 .group-head:first-child { border-top: 0; }
 button.primary, button.btn-primary { background: var(--on); border-color: var(--on); color: #fff; font-weight: 600; }
+button:disabled { opacity: .45; cursor: default; }
 .act { font-size: 12px; padding: 1px 8px; margin-left: 6px; white-space: nowrap; }
 .row-actions { text-align: right; white-space: nowrap; }
 .board-head { display: flex; align-items: center; gap: 12px; margin: 12px 0; }
@@ -849,6 +850,9 @@ function proposalCard(id, e) {
     ...(sheet ? [tableOf(['Issue', 'Work package', 'Kind', 'Time'], sheet.lines.map(line => [line.ref || 'the project', line.wp || '—', line.kind, minutesText(line.minutes)])),
       el('p', { className: 'dim mono', textContent: '→ ' + sheet.file + (sheet.existing.length ? ', replacing the lines of that day' : '') })] : previewOf(e.preview, {})),
     el('div', { className: 'dialog-row' }, note, no, yes), result)
+  // Numbered after an open proposal of its register: it can be written once that one has its answer, when it comes again.
+  if (e.queued) Object.assign(yes, { disabled: true, title: 'Answer the proposal above first: this one is numbered after it' })
+  if (e.queued) result.textContent = 'Numbered after the proposal above: answer that one first.'
   const settle = async (ok, text) => {
     card.classList.add('done')
     ;[yes, no, note].forEach(c => { c.disabled = true })

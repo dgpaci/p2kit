@@ -1047,21 +1047,34 @@ class LiveSession(unittest.TestCase):
         with self.assertRaisesRegex(ds.SessionError, 'no longer open'):
             session.verdict(proposal['id'], False)
 
-    def test_after_a_write_the_open_proposals_are_previewed_again(self):
-        # wf:contract: Two entries proposed for one register both preview the next id; once one is written, the other is previewed
-        # wf:contract: again (a proposal event with the same id) so its Yes writes the id after, not a stale preview.
+    def test_entries_of_one_register_are_numbered_in_sequence_and_answered_in_order(self):
+        # wf:contract: A second entry proposed for a register with an open proposal is numbered after it and queued: its Yes cannot
+        # wf:contract: write before the first has its answer. After a Yes or a No the open proposals are previewed again (a proposal
+        # wf:contract: event with the same id): the next one comes first, with the id the file now gives it.
         session = self.start()
         self.until(session, lambda ev: any(e['type'] == 'idle' for e in ev))
         first = next(e for e in session.events if e['type'] == 'proposal')
+        self.assertFalse(first['queued'])
         session.reply('```p2kit-action\n{"kind": "log-add", "type": "note", "text": "second"}\n```')
-        second = [e for e in session.events if e['type'] == 'proposal'][-1]
-        self.assertEqual(second['summary'], 'Add D-001 to the daily log')
+        session.reply('```p2kit-action\n{"kind": "log-add", "type": "note", "text": "third"}\n```')
+        second, third = [e for e in session.events if e['type'] == 'proposal'][-2:]
+        self.assertEqual([(e['summary'], e['queued']) for e in (second, third)],
+                         [('Add D-002 to the daily log', True), ('Add D-003 to the daily log', True)])
+        with self.assertRaisesRegex(ds.ActionError, 'changed since the preview'):
+            ds.run_action(self.p.home, second['request'])
         ds.run_action(self.p.home, first['request'])
         session.verdict(first['id'], True)
-        again = [e for e in session.events if e['type'] == 'proposal'][-1]
-        self.assertEqual((again['id'], again['summary']), (second['id'], 'Add D-002 to the daily log'))
-        result, _ = ds.run_action(self.p.home, again['request'])
+        again = {e['id']: e for e in session.events if e['type'] == 'proposal'}
+        self.assertEqual((again[second['id']]['summary'], again[second['id']]['queued']), ('Add D-002 to the daily log', False))
+        self.assertEqual((again[third['id']]['summary'], again[third['id']]['queued']), ('Add D-003 to the daily log', True))
+        # A No moves the ids up: the third entry becomes the next one of the file.
+        session.verdict(second['id'], False, 'not needed')
+        last = [e for e in session.events if e['type'] == 'proposal'][-1]
+        self.assertEqual((last['id'], last['summary'], last['queued']), (third['id'], 'Add D-002 to the daily log', False))
+        result, _ = ds.run_action(self.p.home, last['request'])
         self.assertEqual(result['done'], ['D-002 written'])
+        self.assertIn('third', self.p.read('.pm/registers/daily-log.yaml'))
+        self.assertNotIn('second', self.p.read('.pm/registers/daily-log.yaml'))
 
     def test_claude_runs_isolated_with_the_desks_token(self):
         session = self.start()

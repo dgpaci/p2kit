@@ -56,7 +56,8 @@ task's journey from assignment to merge.
   In *+ issue*, *+ risk*, *+ problem* and *+ log*, **Preview talks with Claude** in the dialog itself: the helper holds a
   headless Claude following the skill, which drafts from what you typed (or from nothing: *+ log* opens on *update log*,
   the day's forge events and time), asks with buttons when a choice is yours, and proposes each write as a card with its
-  preview. **Yes, write it** writes it as the desk's own actions do; No tells Claude why. Claude itself writes nothing.
+  preview — entries of one register numbered in sequence and answered in order. **Yes, write it** writes it as the desk's
+  own actions do; No tells Claude why. Claude itself writes nothing.
   Each turn is a Claude call on your account, on `sonnet` by default (`P2KIT_DRAFT_MODEL=haiku`, or the helper's
   `--draft-model`, to change it). It signs in with a **Claude token**: run `claude setup-token` once, paste the token in
   *Claude token* on the desk head (or in the dialog when the conversation asks for it); it is kept in the macOS Keychain and lasts a year.

@@ -89,6 +89,8 @@ test('the conversation relays Claude, asks with buttons and writes a proposal on
   expect(card).toContain("post(e.request, e.route === 'timesheet' ? '/timesheet' : '/action')")
   expect(card).toContain("talkPost({ op: 'verdict', id, proposal: e.id, ok, note: text })")
   expect(card).toContain("settle(false, note.value.trim())")
+  // wf:contract: a proposal numbered after an open one of its register (queued) cannot be written until that one has its answer.
+  expect(card).toContain("if (e.queued) Object.assign(yes, { disabled: true, title: 'Answer the proposal above first: this one is numbered after it' })")
   expect(code).toContain("const endTalk = () => { const id = talking; talking = null; return id ? post({ op: 'close', id }, '/session').catch(() => {}) : Promise.resolve() }")
   expect(bodyOf(code, 'function closeDialog() {')).toContain('endTalk()')
   expect(bodyOf(code, 'function openDialog(title, ...content) {')).toContain('endTalk()')
