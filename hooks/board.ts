@@ -188,6 +188,9 @@ button.primary, button.btn-primary { background: var(--on); border-color: var(--
 .board-head { display: flex; align-items: center; gap: 12px; margin: 12px 0; }
 .desk-head { display: flex; justify-content: space-between; align-items: center; gap: 8px 12px; flex-wrap: wrap; }
 .head-side { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.token-form { margin: 8px 0; }
+.token-row { display: flex; gap: 8px; }
+.token-row input { flex: 1; min-width: 0; }
 .clock { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
 .clock-form { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 10px; align-items: center; margin: 10px 0; }
 .clock-form select { width: 100%; min-width: 0; }
@@ -209,6 +212,13 @@ button.primary, button.btn-primary { background: var(--on); border-color: var(--
 .diff { font-family: ui-monospace, monospace; font-size: 12px; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .diff .del { color: var(--red); } .diff .add { color: var(--green); }
 .warn { color: var(--amber); }
+/* A conversation with Claude in a + dialog (issue #104): its replies, the user's, its questions and proposals as cards. */
+.talk { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; }
+.talk-you { align-self: flex-end; max-width: 85%; background: rgba(127,127,127,.14); border-radius: 8px; padding: 6px 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.talk-claude { white-space: pre-wrap; overflow-wrap: anywhere; }
+.talk-card { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+.talk-card.done { opacity: .7; }
+.talk-reply { display: flex; gap: 8px; } .talk-reply input { flex: 1; min-width: 0; }
 /* Drag and drop: rows and cards that can be dragged, the targets under a dragged item, the dock of targets. */
 .drag { cursor: grab; }
 .drop-over { outline: 2px solid var(--on); outline-offset: -2px; background: color-mix(in srgb, var(--on) 10%, transparent); }
@@ -324,10 +334,13 @@ const server = window.P2KIT_SERVER || null
 let dialogOpen = false
 let current = null
 const skillLink = (p, skill, args) => p.linkBase + encodeURIComponent('[p2kit] Use the p2kit:' + skill + ' skill with: ' + args)
+// The id of the conversation with Claude the open dialog holds (issue #104); closing or replacing the dialog ends it.
+let talking = null
+const endTalk = () => { if (talking) post({ op: 'close', id: talking }, '/session').catch(() => {}); talking = null }
 async function post(body, path = '/action') {
   const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-P2kit-Token': server.token }, body: JSON.stringify(body) })
   const answer = await res.json().catch(() => ({ error: 'HTTP ' + res.status }))
-  if (!res.ok) throw new Error(answer.error || 'HTTP ' + res.status)
+  if (!res.ok) throw Object.assign(new Error(answer.error || 'HTTP ' + res.status), { signIn: Boolean(answer.signIn) })
   return answer
 }
 // The desk clock (server/timelog.py): the PM's own time on a project, an issue of it or a meeting, appended to the local time
@@ -498,11 +511,13 @@ function closeDialog() {
   const open = document.getElementById('dialog')
   if (open) open.remove()
   dialogOpen = false
+  endTalk()
   draw()
 }
 function openDialog(title, ...content) {
   const open = document.getElementById('dialog')
   if (open) open.remove()
+  endTalk()
   dialogOpen = true
   const box = el('div', { className: 'dialog-box' }, el('h3', { textContent: title }), ...content)
   const back = el('div', { className: 'dialog', id: 'dialog' }, box)
@@ -660,8 +675,8 @@ function issueDialog(p, wp) {
   const args = () => said([(pickWp.value || 'no work package') + ': ' + (title.value.trim() || 'a new issue'), pickRepo && 'repo ' + pickRepo.value,
     pickWho.value && 'assignee ' + pickWho.value, body.value.trim() && 'notes: ' + body.value.trim().replace(/\\s*\\n\\s*/g, ' / ')])
   formDialog(p, 'New issue on ' + p.name, [el('div', { className: 'dialog-row' }, title), el('div', { className: 'dialog-row' }, body), el('div', { className: 'dialog-row' }, pickRepo, pickWp, pickWho)],
-    'pm-issue', args, () => title.value.trim() ? Object.assign({ kind: 'issue-create', title: title.value.trim(), body: body.value, wp: pickWp.value, login: pickWho.value }, pickRepo ? { repo: pickRepo.value } : {}) : null, title,
-    { target: 'issue', read: () => ({ title: title.value, body: body.value, wp: pickWp.value, repo: pickRepo ? pickRepo.value : '', assignee: pickWho.value }), controls: { title, body } })
+    'pm-issue', args, null, title,
+    { target: 'issue', read: () => ({ title: title.value, body: body.value, wp: pickWp.value, repo: pickRepo ? pickRepo.value : '', assignee: pickWho.value }) })
 }
 // + issue: a lane's, its work package picked, or the Unplanned lane's, with none. Without the helper it opens Claude only.
 const newIssueButton = (p, wp) => contextButton('+ issue', 'create an issue' + (wp ? ' in ' + wp : ' in no work package'), () => issueDialog(p, wp))
@@ -716,66 +731,190 @@ function claudeLink(p, skill, args) {
   a.onclick = e => { e.stopPropagation(); a.href = skillLink(p, skill, args()); setTimeout(closeDialog, 0) }
   return a
 }
-// A dialog of fields: Cancel, Open in Claude, and Preview when request is given and the helper can write; request() is null while a
+// A dialog of fields. With talk, on the dialogs whose entries the helper writes, Preview opens a conversation with Claude on
+// what is typed (issue #104) wherever the helper can write. Else Open in Claude starts a session with the skill and the fields as
+// typed, and Preview, when request is given and the helper can write, previews the entry itself; request() is null while a
 // required field is empty, and Preview then goes back to the first field.
-// draft, on the dialogs whose entry the helper writes: { target, read, controls }, the Draft with Claude button.
-function formDialog(p, title, body, skill, args, request, first, draft) {
+function formDialog(p, title, body, skill, args, request, first, talk) {
+  if (talk && canWrite(p)) {
+    const start = () => talkDialog(p, title, talk)
+    if (first.tagName === 'INPUT') first.onkeydown = e => { if (e.key === 'Enter') start() }
+    openDialog(title, ...body, buttons(closeButton('Cancel'), el('button', { className: 'primary', textContent: 'Preview',
+      title: 'Claude (' + (server.draftModel || 'sonnet') + ') drafts it from what is typed here and proposes it; nothing is written until you say Yes', onclick: start })))
+    return first.focus()
+  }
   const preview = () => { const r = request(); r ? act(p, r) : first.focus() }
   const writes = Boolean(request) && canWrite(p)
   if (writes) first.onkeydown = e => { if (e.key === 'Enter') preview() }
-  const drafting = draft && canWrite(p) ? draftControl(p, draft) : null
-  openDialog(title, ...body, drafting && drafting.status, buttons(closeButton('Cancel'), drafting && drafting.button, claudeLink(p, skill, args), writes ? el('button', { className: 'primary', textContent: 'Preview', onclick: preview }) : null))
+  openDialog(title, ...body, buttons(closeButton('Cancel'), claudeLink(p, skill, args), writes ? el('button', { className: 'primary', textContent: 'Preview', onclick: preview }) : null))
   first.focus()
 }
-// Draft with Claude (issue #95): the helper runs a headless Claude in the project's folder with the dialog's skill in draft mode, on
-// what is typed in draft.read(); the fields it answers fill draft.controls, an empty one or an option the select lacks left as it is.
-// The user edits them, then Preview and Confirm write as ever: Claude writes nothing. A Claude call per click, on the helper's model.
-// A dialog closed or replaced while Claude drafts drops the late answer.
-const setField = (control, value) => {
-  if (!control || !value) return
-  if (control.tagName === 'SELECT' && ![...control.options].some(o => o.value === value)) return
-  control.value = value
-  if (control.onchange) control.onchange()
-}
-function draftControl(p, draft) {
-  const status = el('p', { className: 'dim', hidden: true })
-  const say = (className, text) => Object.assign(status, { className, textContent: text, hidden: false })
-  const button = el('button', { textContent: 'Draft with Claude', title: 'Claude (' + (server.draftModel || 'sonnet') + ') drafts these fields from what is typed here, one call per click; nothing is written until Preview and Confirm' })
-  button.onclick = async () => {
-    const dialog = document.getElementById('dialog')
-    const started = Date.now()
-    const tick = () => say('dim', 'Drafting with Claude… ' + Math.round((Date.now() - started) / 1000) + ' s')
-    button.disabled = true
-    tick()
-    const timer = setInterval(tick, 1000)
-    let answer = null
-    let failure = null
-    try { answer = await post({ project: p.path, target: draft.target, fields: draft.read() }, '/draft') } catch (error) { failure = error }
+// The conversation of a + dialog (issue #104): the helper holds a headless Claude following the dialog's skill
+// (server/desk_session.py). Its replies, its questions as buttons, and each write it proposes as a card with the helper's preview:
+// Yes writes it through the ordinary /action or /timesheet path, then the helper tells Claude; No tells Claude, with the reason
+// typed. The user can answer or ask for a change at any time. Closing or replacing the dialog ends Claude.
+const talkPost = body => post(body, '/session')
+async function talkDialog(p, title, talk) {
+  const log = el('div', { className: 'talk' })
+  const status = el('p', { className: 'dim' })
+  const input = el('input', { type: 'text', placeholder: 'answer Claude, or ask for a change' })
+  const send = el('button', { textContent: 'Send' })
+  const box = openDialog(title, log, status, el('div', { className: 'talk-reply' }, input, send), buttons(closeButton()))
+  const dialog = document.getElementById('dialog')
+  const live = () => document.getElementById('dialog') === dialog
+  const add = node => { log.append(node); box.scrollTop = box.scrollHeight }
+  const ended = text => { input.disabled = send.disabled = true; if (text) add(el('p', { className: 'dim', textContent: text })) }
+  let timer = null
+  const waiting = on => {
     clearInterval(timer)
-    if (document.getElementById('dialog') !== dialog) return
-    button.disabled = false
-    if (failure) return say('err', 'Not drafted: ' + failure.message)
-    Object.entries(answer.fields).forEach(([key, value]) => setField(draft.controls[key], value))
-    say('dim', 'Drafted by Claude (' + answer.model + ') in ' + answer.seconds + ' s' + (answer.cost === null ? '' : ' · $' + answer.cost.toFixed(2))
-      + (answer.dropped.length ? ' · dropped: ' + answer.dropped.join(', ') : '') + ' — check the fields, then Preview.' + (answer.remarks ? ' Claude: ' + answer.remarks : ''))
+    status.textContent = ''
+    if (!on) return
+    const started = Date.now()
+    const tick = () => { status.textContent = 'Claude is writing… ' + Math.round((Date.now() - started) / 1000) + ' s' }
+    tick()
+    timer = setInterval(tick, 1000)
   }
-  return { button, status }
+  waiting(true)
+  let id
+  try { id = (await talkPost({ op: 'start', project: p.path, target: talk.target, fields: talk.read() })).id } catch (error) { clearInterval(timer); return live() && failed(box, title, error) }
+  if (!live()) return talkPost({ op: 'close', id }).catch(() => {})
+  talking = id
+  const say = async () => {
+    const text = input.value.trim()
+    if (!text) return input.focus()
+    input.value = ''
+    try { await talkPost({ op: 'say', id, text }) } catch (error) { add(el('p', { className: 'err', textContent: error.message })) }
+  }
+  send.onclick = say
+  input.onkeydown = e => { if (e.key === 'Enter') say() }
+  const asked = {}
+  const shown = {}
+  let after = 0
+  while (live()) {
+    let answer
+    try { answer = await talkPost({ op: 'poll', id, after }) } catch (error) { if (live()) { waiting(false); add(el('p', { className: 'err', textContent: error.message })); ended() } break }
+    if (!live()) break
+    after += answer.events.length
+    for (const e of answer.events) {
+      if (e.type === 'you') add(el('div', { className: 'talk-you', textContent: e.text }))
+      else if (e.type === 'text') add(el('div', { className: 'talk-claude', textContent: e.text }))
+      else if (e.type === 'busy') waiting(true)
+      else if (e.type === 'idle') { waiting(false); input.focus() }
+      else if (e.type === 'question') add(asked[e.id] = questionCard(id, e))
+      else if (e.type === 'answered' && asked[e.question]) asked[e.question].classList.add('done')
+      // A proposal previewed again after a write keeps its id and replaces its card.
+      else if (e.type === 'proposal') { const card = proposalCard(id, e); if (shown[e.id]) shown[e.id].replaceWith(card); else add(card); shown[e.id] = card }
+      else if (e.type === 'error') {
+        waiting(false)
+        add(el('p', { className: 'err', textContent: e.text }))
+        if (e.signIn) add(tokenForm(() => talkDialog(p, title, talk)))
+      }
+    }
+    if (answer.closed) { waiting(false); ended('The conversation has ended.'); break }
+  }
+  clearInterval(timer)
 }
-// Log: one entry of the Daily Log, source manual; an action may carry an owner and a due day.
+// A question Claude asks: a button per option, or the user's own words; the answer goes once every question has one.
+function questionCard(id, e) {
+  const answers = {}
+  const card = el('div', { className: 'talk-card' })
+  const reply = async () => {
+    if (Object.keys(answers).length < e.questions.length) return
+    card.querySelectorAll('button, input').forEach(c => { c.disabled = true })
+    try { await talkPost({ op: 'answer', id, question: e.id, answers }) } catch (error) { card.append(el('p', { className: 'err', textContent: error.message })) }
+  }
+  for (const q of e.questions) {
+    const own = el('input', { type: 'text', placeholder: 'or your own answer' })
+    const options = (q.options || []).map(o => el('button', { textContent: o.label, title: o.description || '' }))
+    const pick = (value, button) => { answers[q.question] = value; options.forEach(b => b.classList.toggle('primary', b === button)); reply() }
+    options.forEach((b, i) => { b.onclick = () => pick(q.options[i].label, b) })
+    own.onkeydown = ev => { if (ev.key === 'Enter' && own.value.trim()) pick(own.value.trim(), null) }
+    card.append(el('p', {}, el('strong', { textContent: q.question })), el('div', { className: 'dialog-row' }, ...options, own))
+  }
+  return card
+}
+// A write Claude proposes, previewed by the helper: Yes writes it as the desk's own actions do and the desk is read again.
+function proposalCard(id, e) {
+  const note = el('input', { type: 'text', placeholder: 'why not (optional, for Claude)' })
+  const yes = el('button', { className: 'primary', textContent: 'Yes, write it' })
+  const no = el('button', { textContent: 'No' })
+  const result = el('p', { className: 'dim' })
+  const sheet = e.timesheet
+  const card = el('div', { className: 'talk-card' }, el('h3', { textContent: e.summary }),
+    ...(sheet ? [tableOf(['Issue', 'Work package', 'Kind', 'Time'], sheet.lines.map(line => [line.ref || 'the project', line.wp || '—', line.kind, minutesText(line.minutes)])),
+      el('p', { className: 'dim mono', textContent: '→ ' + sheet.file + (sheet.existing.length ? ', replacing the lines of that day' : '') })] : previewOf(e.preview, {})),
+    el('div', { className: 'dialog-row' }, note, no, yes), result)
+  const settle = async (ok, text) => {
+    card.classList.add('done')
+    ;[yes, no, note].forEach(c => { c.disabled = true })
+    try { await talkPost({ op: 'verdict', id, proposal: e.id, ok, note: text }) } catch (error) { Object.assign(result, { className: 'err', textContent: error.message }) }
+  }
+  yes.onclick = async () => {
+    yes.disabled = no.disabled = true
+    result.textContent = 'Writing…'
+    const before = await snapshotTime()
+    let done
+    try { done = await post(e.request, e.route === 'timesheet' ? '/timesheet' : '/action') } catch (error) {
+      Object.assign(result, { className: 'err', textContent: 'Not written: ' + error.message })
+      return settle(false, 'the desk could not write it: ' + error.message)
+    }
+    Object.assign(result, { className: 'ok', textContent: (sheet ? done.written + ' lines written to ' + done.file : 'Done: ' + done.done.join(', ')) + '. Nothing is committed.' })
+    settle(true, '')
+    awaitDesk(before).then(fresh => fresh && redrawFresh(false))
+  }
+  no.onclick = () => { result.textContent = 'Rejected.'; settle(false, note.value.trim()) }
+  return card
+}
+// The Claude token of the desk: the conversations with Claude run claude -p, which signs in with it. Pasted once (claude setup-token, valid
+// a year), the helper keeps it in the macOS Keychain and hands it only to claude -p: the page sends it once and never reads it back.
+let tokenState = null
+async function readToken() {
+  if (!server) return
+  try { tokenState = await fetch('/claude-token', { cache: 'no-store' }).then(r => r.json()) } catch (error) { return }
+  if (!dialogOpen) draw()
+}
+// The token field and Save; once saved, then() runs (the conversation again, or the dialog closed).
+function tokenForm(then) {
+  const input = el('input', { type: 'password', placeholder: 'paste the token of claude setup-token', autocomplete: 'off' })
+  const note = el('p', { className: 'dim', textContent: 'Run claude setup-token in a terminal and paste the token it prints: kept in the macOS Keychain, used only by the conversations of the desk with Claude.' })
+  const save = el('button', { className: 'primary', textContent: 'Save token' })
+  save.onclick = async () => {
+    save.disabled = true
+    try { tokenState = await post({ op: 'set', token: input.value }, '/claude-token') } catch (error) { save.disabled = false; return Object.assign(note, { className: 'err', textContent: error.message }) }
+    then()
+  }
+  input.onkeydown = e => { if (e.key === 'Enter') save.onclick() }
+  return el('div', { className: 'token-form' }, note, el('div', { className: 'token-row' }, input, save))
+}
+function tokenDialog() {
+  const clear = async () => {
+    try { tokenState = await post({ op: 'clear' }, '/claude-token') } catch (error) { return failed(box, 'Not removed', error) }
+    closeDialog()
+  }
+  const state = !tokenState ? 'Unknown.' : tokenState.source === 'keychain' ? 'Set, in the macOS Keychain.'
+    : tokenState.source === 'environment' ? 'From CLAUDE_CODE_OAUTH_TOKEN of the helper: one saved here takes its place.' : 'Not set: the conversations with Claude use the login of the claude CLI.'
+  const box = openDialog('Claude token', el('p', { textContent: state }), tokenForm(closeDialog),
+    buttons(closeButton('Cancel'), tokenState && tokenState.source === 'keychain' ? el('button', { textContent: 'Remove', onclick: clear }) : null))
+}
+const tokenButton = () => server ? el('button', { className: 'act' + (tokenState && !tokenState.set ? ' warn' : ''), textContent: tokenState && tokenState.set ? 'Claude token ✓' : 'Claude token',
+  title: 'the token the conversations with Claude sign in with', onclick: tokenDialog }) : null
+// Log: update the day's log with Claude, the default (issue #104), or one entry of the Daily Log, source manual; an action may
+// carry an owner and a due day.
 const LOG_ENTRY_KINDS = ['decision', 'action', 'problem', 'event', 'note']
 function logDialog(p) {
-  const kind = el('select', {}, ...choices(LOG_ENTRY_KINDS))
+  const kind = el('select', {}, el('option', { value: 'update', textContent: 'update log' }), ...choices(LOG_ENTRY_KINDS))
   const text = el('input', { type: 'text', placeholder: 'what was decided, done or noticed' })
   const owner = el('select', {}, ...choices(peopleOf(p), 'no owner'))
   const due = el('input', { type: 'date' })
   const actionRows = [formRow('Owner', owner), formRow('Due', due)]
+  const textRow = formRow('Text', text)
   const isAction = () => kind.value === 'action'
-  kind.onchange = () => actionRows.forEach(r => { r.hidden = !isAction() })
+  const isUpdate = () => kind.value === 'update'
+  kind.onchange = () => { textRow.hidden = isUpdate(); actionRows.forEach(r => { r.hidden = !isAction() }) }
   kind.onchange()
-  formDialog(p, 'Log on ' + p.name, [formGrid(formRow('Kind', kind), formRow('Text', text), ...actionRows)], 'pm-log',
-    () => said(['add ' + (/^[ae]/.test(kind.value) ? 'an ' : 'a ') + kind.value + ' to the daily log: ' + (text.value.trim() || '…'), isAction() && owner.value && 'owner ' + owner.value, isAction() && due.value && 'due ' + due.value]),
-    () => text.value.trim() ? Object.assign({ kind: 'log-add', type: kind.value, text: text.value.trim() }, isAction() ? { owner: owner.value, due: due.value } : {}) : null, text,
-    { target: 'log', read: () => Object.assign({ kind: kind.value, text: text.value }, isAction() ? { owner: owner.value, due: due.value } : {}), controls: { kind, text, owner, due } })
+  formDialog(p, 'Log on ' + p.name, [formGrid(formRow('Kind', kind), textRow, ...actionRows)], 'pm-log',
+    () => isUpdate() ? "update today's daily log" : said(['add ' + (/^[ae]/.test(kind.value) ? 'an ' : 'a ') + kind.value + ' to the daily log: ' + (text.value.trim() || '…'), isAction() && owner.value && 'owner ' + owner.value, isAction() && due.value && 'due ' + due.value]),
+    null, text, { target: 'log', read: () => Object.assign({ kind: kind.value, text: isUpdate() ? '' : text.value }, isAction() ? { owner: owner.value, due: due.value } : {}) })
 }
 // + problem: a new entry of the Problems register (issues.yaml); its report is pm-problem's.
 function problemDialog(p) {
@@ -784,8 +923,7 @@ function problemDialog(p) {
   const priority = el('select', {}, ...choices(['low', 'medium', 'high'], 'priority…'))
   formDialog(p, 'New problem on ' + p.name, [formGrid(formRow('Title', title), formRow('Type', type), formRow('Priority', priority))], 'pm-problem',
     () => said(['raise a new problem: ' + (title.value.trim() || '…'), type.value && 'type ' + type.value, priority.value && 'priority ' + priority.value]),
-    () => title.value.trim() && type.value && priority.value ? { kind: 'problem-add', title: title.value.trim(), type: type.value, priority: priority.value } : null, title,
-    { target: 'problem', read: () => ({ title: title.value, type: type.value, priority: priority.value }), controls: { title, type, priority } })
+    null, title, { target: 'problem', read: () => ({ title: title.value, type: type.value, priority: priority.value }) })
 }
 // + risk: a new open risk; the verdict on its response is pm-risk's, so the desk shows it "not assessed" until then.
 function riskDialog(p) {
@@ -802,10 +940,8 @@ function riskDialog(p) {
     () => said(['add a risk: ' + (title.value.trim() || '…'), cause.value.trim() && 'cause: ' + cause.value.trim(), category.value, probability.value && 'probability ' + probability.value,
       impact.value && 'impact ' + impact.value, owner.value && 'owner ' + owner.value, (response.value || actions.value.trim()) && 'response ' + [response.value, actions.value.trim()].filter(Boolean).join(': '),
       'then assess the response']),
-    () => title.value.trim() && probability.value && impact.value ? { kind: 'risk-add', title: title.value.trim(), cause: cause.value.trim(), category: category.value,
-      probability: probability.value, impact: impact.value, owner: owner.value, response: response.value, actions: actions.value.trim() } : null, title,
-    { target: 'risk', read: () => ({ title: title.value, cause: cause.value, category: category.value, probability: probability.value, impact: impact.value, owner: owner.value,
-      response: response.value, actions: actions.value }), controls: { title, cause, category, probability, impact, response, actions } })
+    null, title, { target: 'risk', read: () => ({ title: title.value, cause: cause.value, category: category.value, probability: probability.value, impact: impact.value,
+      owner: owner.value, response: response.value, actions: actions.value }) })
 }
 // + document: a management report or a free document in a folder of documents:, drafted by Claude.
 const DOCUMENT_TYPES = ['Exception Report', 'Checkpoint Report', 'End Stage Report', 'End Project Report', 'Lessons Report', 'Free document']
@@ -1035,7 +1171,7 @@ const shaNote = n => el('div', {}, el('span', { className: 'mono', textContent: 
 
 function overview() {
   return [
-    el('div', { className: 'desk-head' }, el('h1', { textContent: 'Project desk' }), clockBar()),
+    el('div', { className: 'desk-head' }, el('h1', { textContent: 'Project desk' }), el('div', { className: 'head-side' }, tokenButton(), clockBar())),
     el('p', { className: 'dim', textContent: data.projects.length + ' projects · updated ' + new Date(data.refreshedAt).toLocaleString() }),
     ...data.errors.map(e => el('p', { className: 'err', textContent: e })),
     ...data.projects.map(p => el('div', { className: 'project' },
@@ -1663,6 +1799,7 @@ addEventListener('resize', () => { clearTimeout(tidyTimer); tidyTimer = setTimeo
 
 draw()
 readClock()
+readToken()
 // The page redraws in place on the desk the session wrote, keeping the selections and the filters. An open dialog holds it,
 // and so do a drag in progress and a field being typed in, which a redraw would take the focus from.
 const isTyping = () => { const n = document.activeElement; return Boolean(n) && ['INPUT', 'TEXTAREA', 'SELECT'].includes(n.tagName) && n.type !== 'checkbox' }

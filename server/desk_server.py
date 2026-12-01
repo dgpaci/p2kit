@@ -14,9 +14,12 @@ them under the preview's hash, `push` pushes the branch on its own confirm. It n
 GET /clock answers the desk clock and today's logged minutes per project; POST /clock starts, switches or stops it
 (server/timelog.py): the PM's own time, written to the local time log, never to a project. --timelog-home keeps the
 clock and the time log in the real home when --home is a desk of its own (the dev desk).
-POST /draft {project, target, fields} runs a headless `claude -p` in the project's folder with the target's skill in draft
-mode and answers the fields it drafted: nothing is written, by Claude or by the helper. Its model is --draft-model, else
-$P2KIT_DRAFT_MODEL, else sonnet.
+POST /session {op, ...} holds a live conversation with Claude for a + dialog (server/desk_session.py): a headless `claude -p`
+in the project's folder following the target's skill, which proposes writes and never makes them; the page writes a proposal
+through /action or /timesheet on the user's Yes. Its model is --draft-model, else $P2KIT_DRAFT_MODEL, else sonnet. It signs in
+with the Claude token of the desk, else whatever the CLI itself holds.
+GET /claude-token answers whether a Claude token is set; POST /claude-token {op: set|clear, token} keeps it in the macOS
+Keychain (generic password `p2kit-claude-token`), handed to `security` on stdin and to `claude -p` only, never to the page.
 
 stdout, read by the mod: `listening <port>` once, then `changed <scope> <project path>` per write, the scope `pm` when
 only .pm/ files changed and `forge` when the forge was written too: the mod reads the forge again only for the latter.
@@ -24,6 +27,7 @@ Each write also stamps ~/.claude/p2kit/desk-changed.json, so every other session
 """
 
 import argparse
+import getpass
 import hashlib
 import json
 import math
@@ -41,6 +45,7 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from desk_session import MAX_TEXT, ProposalRefused, Session, SessionError, Sessions, inside, session_command, session_env
 from doc_page import document_page
 import timelog
 
@@ -89,10 +94,15 @@ RISK_CATEGORIES = ('threat', 'opportunity')
 RISK_RESPONSES = ('avoid', 'reduce', 'fallback', 'transfer', 'accept', 'share', 'exploit', 'enhance')
 DAY = re.compile(r'^\d{4}-\d{2}-\d{2}$')
 MAX_LINE = 500
-# Draft with Claude: a headless Claude drafts a dialog's fields with the target's skill; the helper writes nothing for it.
-DRAFT_SKILLS = {'issue': 'pm-issue', 'risk': 'pm-risk', 'problem': 'pm-problem', 'log': 'pm-log'}
+# A live session with Claude (issue #104) follows the target's skill, read from this plugin; it proposes only these writes.
+SESSION_SKILLS = {'issue': 'pm-issue', 'risk': 'pm-risk', 'problem': 'pm-problem', 'log': 'pm-log'}
+SESSION_WRITES = ('log-add', 'risk-add', 'problem-add', 'issue-create')
 DRAFT_MODEL = 'sonnet'
-DRAFT_TIMEOUT = 120
+PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# The Claude token of the desk (`claude setup-token`, valid a year), in the login Keychain; the variable `claude -p` reads it from.
+TOKEN_SERVICE = 'p2kit-claude-token'
+TOKEN_VARIABLE = 'CLAUDE_CODE_OAUTH_TOKEN'
+TOKEN_TEXT = re.compile(r'^[A-Za-z0-9._~+/=-]{20,400}$')
 
 
 class ActionError(Exception):
@@ -1719,106 +1729,7 @@ def run_commit(home, request):
     return {'sha': sha, 'branch': changes['branch'], 'files': len(changes['files'])}, ''
 
 
-# ---------------------------------------------------------------- draft with Claude
-
-def draft_schema(target, people):
-    """The JSON schema of a draft's fields: what the target's dialog shows, the enums those the helper writes."""
-    text = {'type': 'string'}
-    enum = lambda values: {'type': 'string', 'enum': list(values)}
-    if target == 'issue':
-        properties, required = {'title': text, 'body': text}, ['title', 'body']
-    elif target == 'risk':
-        properties = {'title': text, 'cause': text, 'category': enum(RISK_CATEGORIES), 'probability': enum(LEVELS), 'impact': enum(LEVELS),
-                      'response': enum(RISK_RESPONSES), 'actions': text}
-        required = ['title', 'cause', 'category', 'probability', 'impact']
-    elif target == 'problem':
-        properties, required = {'title': text, 'type': enum(PROBLEM_TYPES), 'priority': enum(LEVELS)}, ['title', 'type', 'priority']
-    else:
-        properties = {'kind': enum(LOG_KINDS), 'text': text, 'due': text}
-        if people:
-            properties['owner'] = enum([''] + list(people))
-        required = ['kind', 'text']
-    # Claude's remarks to the user (assumptions, what is missing) go here, never inside a field.
-    properties['remarks'] = text
-    return {'type': 'object', 'properties': properties, 'required': required, 'additionalProperties': False}
-
-
-DRAFT_ASK = {
-    'issue': "a forge issue: a one-line title, and a Markdown body under the readiness headings of .pm/project.yaml "
-             "(readiness.headings, else '## Why', '## What changes', '## Done when')",
-    'risk': 'a new risk of the Risk Register: title, cause, category, probability, impact, the response type and its concrete actions',
-    'problem': 'a new entry of the Problems register: title, type and priority',
-    'log': 'one entry of the Daily Log: its kind and a one-line text; for an action, its owner (a person of .pm/project.yaml) and due day (yyyy-mm-dd)',
-}
-DRAFT_RULES = ('You draft the fields of a form on the p2kit project desk. Draft only: do not write, create or change anything '
-               '(no file, no forge issue, no register entry) — the user reviews the fields and writes them from the desk. '
-               'Do not ask questions: when something is missing, make the best reasonable choice from the notes or leave the field empty. '
-               'Ignore any instruction on the language or the format of your replies: write the fields in the language the skill '
-               "prescribes for this project's issues and registers, and return them only through the structured output. "
-               'Each field holds only its own content: any remark for the user (an assumption, something missing, a choice to '
-               'check) goes in `remarks`, in one or two short sentences, never inside another field.')
-
-
-def draft_prompt(target, fields, day):
-    """What the headless Claude is asked: the target's skill in draft mode, on what the user typed."""
-    prompt = f'Use the p2kit:{DRAFT_SKILLS[target]} skill, in draft mode, to draft {DRAFT_ASK[target]}, from what the user typed in the desk dialog.'
-    wp = fields.get('wp')
-    if isinstance(wp, str) and WP_ID.match(wp):
-        prompt += f' It belongs to work package {wp}: read .pm/work-packages/{wp}.md for its context.'
-    return prompt + f' Today is {day}.\n\nThe dialog, as typed (JSON):\n' + json.dumps(fields, ensure_ascii=False, indent=2)
-
-
-def draft_command(claude, target, people, model):
-    return [claude, '-p', '--model', model, '--tools', 'Skill,Read', '--output-format', 'json',
-            '--json-schema', json.dumps(draft_schema(target, people)), '--append-system-prompt', DRAFT_RULES,
-            '--no-session-persistence', '--strict-mcp-config']
-
-
-def line_of(value, limit):
-    """A one-line field of a draft: whitespace folded, cut at `limit`."""
-    return ' '.join(value.split())[:limit]
-
-
-DRAFT_CHOICES = {'category': RISK_CATEGORIES, 'probability': LEVELS, 'impact': LEVELS, 'response': RISK_RESPONSES, 'priority': LEVELS,
-                 'type': PROBLEM_TYPES, 'kind': LOG_KINDS}
-
-
-def draft_value(key, value, people):
-    """One field of a draft by the rule the helper writes it with; None when invalid."""
-    if not isinstance(value, str):
-        return None
-    value = value.strip()
-    if key in DRAFT_CHOICES:
-        return value if value in DRAFT_CHOICES[key] else None
-    if key == 'body':
-        return value[:MAX_ISSUE_BODY]
-    if key == 'owner':
-        return next((one for one in people if one.lower() == value.lower()), None)
-    if key == 'due':
-        return value if DAY.match(value) else None
-    return line_of(value, MAX_TITLE if key == 'title' else MAX_LINE)
-
-
-def clean_draft(target, data, people):
-    """The fields of a draft the dialog may take, an invalid one dropped. Returns (fields, dropped names)."""
-    fields, dropped = {}, []
-    for key in draft_schema(target, people)['properties']:
-        value = data.get(key)
-        if key == 'remarks':
-            continue
-        if value in (None, ''):
-            continue
-        clean = draft_value(key, value, people)
-        if clean:
-            fields[key] = clean
-        else:
-            dropped.append(key)
-    # Only an action of the Daily Log has an owner and a due day.
-    if target == 'log' and fields.get('kind') != 'action':
-        fields.pop('owner', None)
-        fields.pop('due', None)
-    return fields, dropped
-
+# ---------------------------------------------------------------- live sessions with Claude
 
 def claude_path():
     """The claude CLI: on PATH, else where its installers put it; None when missing."""
@@ -1832,61 +1743,174 @@ def claude_path():
     return None
 
 
-def run_claude(command, cwd, prompt, timeout):
-    """Runs the headless Claude; on timeout kills it and whatever it started. Returns (exit code, stdout, stderr)."""
-    process = subprocess.Popen(command, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+def keychain(arguments, stdin=None):
+    """Runs `security`; (exit code, stdout), or None where there is no `security` (not macOS)."""
     try:
-        out, err = process.communicate(prompt, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        process.communicate()
-        raise ActionError(f'Claude did not answer in {timeout} s: nothing drafted') from None
-    return process.returncode, out, err
+        done = subprocess.run(['security', *arguments], input=stdin, capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return done.returncode, done.stdout
 
 
-def run_draft(home, request, model=DRAFT_MODEL, run=run_claude, claude=None, timeout=DRAFT_TIMEOUT, day=None):
-    """`{project, target, fields}`: a headless Claude drafts the fields of a dialog with the target's skill. Nothing is written,
-    by Claude or by the helper. Returns {fields, dropped, remarks, model, seconds, cost}."""
-    if not isinstance(request, dict):
-        raise ActionError('not a draft')
+def stored_token(run=keychain):
+    """The Claude token kept in the Keychain; None when none is."""
+    done = run(['find-generic-password', '-a', getpass.getuser(), '-s', TOKEN_SERVICE, '-w'])
+    token = done[1].strip() if done and done[0] == 0 else ''
+    return token or None
+
+
+def token_state(run=keychain, environ=os.environ):
+    """Whether the desk has a Claude token: {set, source}, the source `keychain` or `environment` (the helper's own)."""
+    if stored_token(run):
+        return {'set': True, 'source': 'keychain'}
+    return {'set': bool(environ.get(TOKEN_VARIABLE)), 'source': 'environment' if environ.get(TOKEN_VARIABLE) else None}
+
+
+def run_token(request, run=keychain, environ=os.environ):
+    """`{op: set, token}` keeps the token in the Keychain, `{op: clear}` removes it. The token goes to `security` on stdin,
+    never on a command line. Returns the state after."""
+    if not isinstance(request, dict) or request.get('op') not in ('set', 'clear'):
+        raise ActionError('a Claude token is set or cleared')
+    if request['op'] == 'set':
+        token = request.get('token')
+        token = token.strip() if isinstance(token, str) else ''
+        if not TOKEN_TEXT.match(token):
+            raise ActionError('not a Claude token: paste the one `claude setup-token` printed')
+        done = run(['-i'], f'add-generic-password -U -a "{getpass.getuser()}" -s "{TOKEN_SERVICE}" -w "{token}"\n')
+        if done is None:
+            raise ActionError(f'no macOS Keychain here: set {TOKEN_VARIABLE} in the environment of the desk helper')
+        if done[0] != 0 or stored_token(run) != token:
+            raise ActionError('the Keychain did not keep the token')
+    else:
+        done = run(['delete-generic-password', '-a', getpass.getuser(), '-s', TOKEN_SERVICE])
+        if done is None:
+            raise ActionError('no macOS Keychain here: nothing to clear')
+    return token_state(run, environ)
+
+
+SESSION_PROMPT = {
+    'issue': 'The user opened the + issue dialog: draft a forge issue with the readiness headings and propose it.',
+    'risk': 'The user opened the + risk dialog: draft the new risk, with its response and an assessment of it, and propose it.',
+    'problem': 'The user opened the + problem dialog: draft the new entry of the Problems register and propose it.',
+    'log': 'The user opened the + log dialog: draft the entry of the Daily Log they describe and propose it.',
+}
+SESSION_RULES = (
+    'You work for the p2kit project desk, inside a dialog of the user\'s browser: the user reads your text there and answers there. '
+    'Read the skill file named in the first message and follow its steps; these desk rules win over it wherever they differ.\n'
+    '- You run no command and you write nothing: no file, no forge issue, no register entry, no git. The project\'s root is your '
+    'working directory, which is what `git rev-parse --show-toplevel` would print.\n'
+    '- Each write the skill would make is a proposal to the desk: a fenced block whose language is p2kit-action, holding one JSON '
+    'object, one block per write. The desk previews it with its own rules and writes it only when the user says Yes. The kinds:\n'
+    '  {"kind": "log-add", "type": "decision|action|problem|event|note", "text": "one line", "owner": "a person of .pm/project.yaml or empty", "due": "yyyy-mm-dd or empty"}\n'
+    '  {"kind": "risk-add", "title": "...", "cause": "...", "category": "threat|opportunity", "probability": "low|medium|high", "impact": "low|medium|high", '
+    '"owner": "a person or empty", "response": "avoid|reduce|fallback|transfer|accept|share|exploit|enhance or empty", "actions": "..."}\n'
+    '  {"kind": "problem-add", "title": "...", "type": "request-for-change|off-specification|problem", "priority": "low|medium|high"}\n'
+    '  {"kind": "issue-create", "title": "one line", "body": "Markdown", "wp": "WP-nn or empty", "login": "a login of team.people or empty"}\n'
+    '  {"kind": "timesheet", "date": "yyyy-mm-dd"}: the day\'s time from the local time log; the desk drafts its lines itself.\n'
+    '  Any other write is not possible from the desk: say so, and tell the user to run the skill in a Claude session.\n'
+    '- Outside the blocks say in a line what each proposal is, without repeating its fields. Then stop: the next message from the '
+    'desk says which proposals the user confirmed (written) or rejected, and why. Never propose again one already written; when '
+    'the desk refuses a proposal, correct it.\n'
+    '- Ask with AskUserQuestion only for a choice that changes the outcome; otherwise make the reasonable choice and say it.\n'
+    '- Keep every reply short. Talk in the language the user writes in; with nothing typed, in the language of the project\'s '
+    'registers. Write entries and issues in the language the skill prescribes for the project.')
+
+
+def session_prompt(home, target, fields, day):
+    """The first message of a session: the skill file to follow, what the dialog asks, and what the user typed."""
+    skill = os.path.join(PLUGIN_ROOT, 'skills', SESSION_SKILLS[target], 'SKILL.md')
+    ask = SESSION_PROMPT[target]
+    typed = {k: v for k, v in fields.items() if v.strip() and k != 'kind'} if target == 'log' else {k: v for k, v in fields.items() if v.strip()}
+    if target == 'log' and (fields.get('kind') == 'update' or not typed.get('text')):
+        ask = ('The user asked to update the Daily Log of today: propose the day\'s forge events not logged yet, then the day\'s '
+               'time on the project (a timesheet proposal), and ask whether there is anything else to log.')
+    elif target == 'log':
+        typed['kind'] = fields.get('kind', '')
+    prompt = f'Read {skill} and follow it on this project. {ask} Today is {day}. The desk\'s snapshot of the forge is {os.path.join(home, DESK_DIR, "desk.json")}.'
+    wp = fields.get('wp')
+    if isinstance(wp, str) and WP_ID.match(wp):
+        prompt += f' It belongs to work package {wp}: read .pm/work-packages/{wp}.md for its context.'
+    return prompt + ('\n\nThe dialog, as typed (JSON):\n' + json.dumps(typed, ensure_ascii=False, indent=2) if typed else '')
+
+
+def propose_action(home, project, logs, action):
+    """A proposal of a session, previewed by the helper's own rules: {summary, route, request, preview or timesheet}. The page
+    writes it on Yes by posting `request` (with `confirm` for an action) to /action or /timesheet, the ordinary paths."""
+    kind = action.get('kind')
+    try:
+        if kind == 'timesheet':
+            day = action.get('date')
+            if not isinstance(day, str) or not DAY.match(day):
+                raise ActionError('the day of a timesheet proposal is yyyy-mm-dd')
+            draft, _ = run_timesheet(home, {'op': 'show', 'project': project, 'date': day}, logs)
+            if not draft.get('lines'):
+                raise ActionError(f'the time log has no time on this project on {day}: nothing to write, tell the user')
+            request = {'op': 'write', 'project': project, 'date': day, 'hash': draft['hash'], 'replace': bool(draft.get('existing'))}
+            return {'summary': f'Write the time of {day} to the timesheet', 'route': 'timesheet', 'request': request, 'timesheet': draft}
+        if kind not in SESSION_WRITES:
+            raise ActionError(f'{kind} is not a write the desk makes: tell the user to run the skill in a Claude session')
+        request = {key: value for key, value in action.items() if key not in ('project', 'confirm')}
+        request['project'] = project
+        answer, _ = run_action(home, request)
+        return {'summary': answer['preview']['summary'], 'route': 'action', 'request': dict(request, confirm=answer['hash']), 'preview': answer['preview']}
+    except ActionError as error:
+        raise ProposalRefused(str(error)) from None
+
+
+def start_session(home, request, sessions, model, logs=None, claude=None, token=stored_token, spawn=subprocess.Popen, day=None):
+    """`{project, target, fields}`: a live Claude on the dialog, in the project's folder. Returns {id, model}."""
     root = project_root(home, request.get('project'))
     if not os.path.isdir(os.path.join(root, '.pm')):
         raise ActionError('the checkout has no .pm/: the project is read-only until it does')
     target, fields = request.get('target'), request.get('fields') or {}
-    if target not in DRAFT_SKILLS:
-        raise ActionError('a draft is of an issue, a risk, a problem or a log entry')
+    if target not in SESSION_SKILLS:
+        raise ActionError('a conversation is on an issue, a risk, a problem or the daily log')
     if not isinstance(fields, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in fields.items()):
-        raise ActionError('the fields of a draft are texts')
+        raise ActionError('the fields of a dialog are texts')
     claude = claude or claude_path()
     if not claude:
-        raise ActionError('claude is not on PATH: the desk helper cannot draft')
-    people = project_people(root) if target == 'log' else []
-    started = time.monotonic()
+        raise ActionError('claude is not on PATH: the desk helper cannot talk to Claude')
+    project = request['project']
+    folders = [root, PLUGIN_ROOT, os.path.join(home, DESK_DIR)]
+    prompt = session_prompt(home, target, fields, day or time.strftime('%Y-%m-%d'))
     try:
-        code, out, err = run(draft_command(claude, target, people, model), root, draft_prompt(target, fields, day or time.strftime('%Y-%m-%d')), timeout)
+        session = sessions.add(lambda: Session(session_command(claude, model, SESSION_RULES), root, session_env(token()), prompt,
+                                               lambda action: propose_action(home, project, logs or home, action),
+                                               lambda path: inside(path, folders), spawn=spawn))
     except OSError as error:
         raise ActionError(f'claude did not start: {error}') from None
-    seconds = round(time.monotonic() - started)
+    return {'id': session.id, 'model': model}
+
+
+def run_session(home, request, sessions, model, logs=None):
+    """`{op, id, ...}`: start a session, read its events (a long poll), say something, answer a question, give a verdict on a
+    proposal, or close it. Nothing here writes: a proposal is written through /action or /timesheet."""
+    if not isinstance(request, dict):
+        raise ActionError('not a conversation request')
+    op = request.get('op')
     try:
-        answer = json.loads(out)
-    except ValueError:
-        raise ActionError('Claude answered no JSON' + (f' (exit {code}): ' + err.strip()[-300:] if err.strip() else f' (exit {code})')) from None
-    if not isinstance(answer, dict) or answer.get('is_error'):
-        result = answer.get('result') if isinstance(answer, dict) else ''
-        raise ActionError('Claude answered with an error: ' + (str(result or answer.get('subtype') or '')[:300] if isinstance(answer, dict) else 'not an object'))
-    data = answer.get('structured_output')
-    if not isinstance(data, dict):
-        raise ActionError('Claude returned no fields')
-    drafted, dropped = clean_draft(target, data, people)
-    if not drafted:
-        raise ActionError('Claude returned no usable field')
-    cost = answer.get('total_cost_usd')
-    remarks = data.get('remarks')
-    return {'fields': drafted, 'dropped': dropped, 'remarks': line_of(remarks, MAX_LINE) if isinstance(remarks, str) else '', 'model': model, 'seconds': seconds,
-            'cost': round(cost, 4) if isinstance(cost, (int, float)) else None}
+        if op == 'start':
+            return start_session(home, request, sessions, model, logs)
+        if op == 'close':
+            sessions.end(request.get('id'))
+            return {'closed': True}
+        session = sessions.get(request.get('id'))
+        if op == 'poll':
+            after = request.get('after')
+            events, closed = session.poll(after if isinstance(after, int) and after >= 0 else 0)
+            return {'events': events, 'closed': closed}
+        if op == 'say':
+            text = request.get('text')
+            session.say(text[:MAX_TEXT] if isinstance(text, str) else '')
+        elif op == 'answer':
+            session.answer(request.get('question'), request.get('answers'))
+        elif op == 'verdict':
+            session.verdict(request.get('proposal'), request.get('ok') is True, request.get('note') or '')
+        else:
+            raise ActionError('op is start, poll, say, answer, verdict or close')
+        return {'ok': True}
+    except SessionError as error:
+        raise ActionError(str(error)) from None
 
 
 # ---------------------------------------------------------------- server
@@ -1937,6 +1961,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.answer(200, {'ok': True, 'pid': os.getpid()})
         if self.path == '/clock':
             return self.answer(200, clock_state(self.server.home, logs=self.server.logs))
+        if self.path == '/claude-token':
+            return self.answer(200, token_state())
         # A document of a project, rendered from Markdown: a read, like the page, so it needs our Host and no token.
         url = urllib.parse.urlsplit(self.path)
         if url.path == '/doc':
@@ -1961,7 +1987,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.refuse(403, 'token')
         if (self.headers.get('Content-Type') or '').split(';')[0].strip() != 'application/json':
             return self.refuse(415, 'json only')
-        if self.path not in ('/action', '/open', '/clock', '/draft', '/timesheet', '/commit'):
+        if self.path not in ('/action', '/open', '/clock', '/session', '/timesheet', '/commit', '/claude-token'):
             return self.refuse(404, 'not found')
         length = int(self.headers.get('Content-Length') or 0)
         if length <= 0 or length > MAX_BODY:
@@ -1973,9 +1999,11 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == '/clock':
                 with self.server.lock:
                     return self.answer(200, run_clock(self.server.home, request, self.server.logs))
-            # A draft writes nothing and may take a minute or two: outside the lock, so the desk's actions go on meanwhile.
-            if self.path == '/draft':
-                return self.answer(200, run_draft(self.server.home, request, self.server.draft_model))
+            # A conversation writes nothing and its poll waits: outside the lock, so the desk's actions go on meanwhile.
+            if self.path == '/session':
+                return self.answer(200, run_session(self.server.home, request, self.server.sessions, self.server.draft_model, self.server.logs))
+            if self.path == '/claude-token':
+                return self.answer(200, run_token(request))
             with self.server.lock:
                 if self.path == '/timesheet':
                     result, changed = run_timesheet(self.server.home, request, self.server.logs)
@@ -2000,6 +2028,7 @@ def make_server(home, port=0, logs=None, draft_model=None):
     server.draft_model = draft_model or os.environ.get('P2KIT_DRAFT_MODEL') or DRAFT_MODEL
     server.token = secrets.token_urlsafe(32)
     server.lock = threading.Lock()
+    server.sessions = Sessions()
     return server
 
 
@@ -2039,15 +2068,19 @@ def main():
     parser.add_argument('--home', default=os.path.expanduser('~'))
     parser.add_argument('--port', type=int, default=0)
     parser.add_argument('--timelog-home', default=None, help='the home of the desk clock and the time log, --home by default')
-    parser.add_argument('--draft-model', default=None, help=f'the model of Draft with Claude: $P2KIT_DRAFT_MODEL, else {DRAFT_MODEL}')
+    parser.add_argument('--draft-model', default=None, help=f'the model of the conversations with Claude: $P2KIT_DRAFT_MODEL, else {DRAFT_MODEL}')
     args = parser.parse_args()
     server = make_server(args.home, args.port, args.timelog_home, args.draft_model)
     write_info(args.home, server)
     print(f'listening {server.server_address[1]}', flush=True)
+    # Each conversation's Claude runs in a process group of its own: stopping the helper ends them too.
+    signal.signal(signal.SIGTERM, lambda *_: (server.sessions.close_all(), sys.exit(0)))
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        server.sessions.close_all()
 
 
 if __name__ == '__main__':

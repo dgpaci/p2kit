@@ -32,28 +32,40 @@ test('each contextual button sits by what it acts on and opens its dialog', () =
   expect(code).not.toContain('${')
 })
 
-test('every dialog opens Claude with its skill and the fields typed; Preview only where the helper writes, and only with it', () => {
-  // wf:contract: formDialog adds an `Open in Claude` link built with skillLink(p, <skill>, <args from the fields>) to every dialog, and
-  // wf:contract: Preview only when the dialog has a helper request and canWrite(p) (helper running, .pm/ not read from git).
-  // wf:contract: Helper requests: log-add, problem-add, risk-add, issue-create; + document, + report and + iteration open Claude only.
+test('a dialog the helper writes talks with Claude on Preview; the others, or no helper, open Claude with the skill', () => {
+  // wf:contract: Issue #104 (replaces #95's Draft with Claude): + issue, + risk, + problem and + log carry talk { target, read }; with
+  // wf:contract: canWrite(p) (helper running, .pm/ not read from git) their only action is Preview, which opens the conversation. Without
+  // wf:contract: it, and on + document, + report and + iteration, formDialog adds an `Open in Claude` link built with skillLink(p, <skill>,
+  // wf:contract: <args from the fields>), and Preview only where the dialog has a helper request.
   const code = script()
   expect(code).toContain('const canWrite = p => Boolean(server) && !p.pmRef')
   expect(bodyOf(code, 'function claudeLink(p, skill, args) {')).toContain("textContent: 'Open in Claude'")
   expect(bodyOf(code, 'function claudeLink(p, skill, args) {')).toContain('a.href = skillLink(p, skill, args())')
-  expect(bodyOf(code, 'function formDialog(')).toContain('const writes = Boolean(request) && canWrite(p)')
-  expect(bodyOf(code, 'function formDialog(')).toContain("claudeLink(p, skill, args), writes ? el('button', { className: 'primary', textContent: 'Preview'")
-  const dialogs: [string, string, string | null][] = [['logDialog', 'pm-log', 'log-add'], ['problemDialog', 'pm-problem', 'problem-add'], ['riskDialog', 'pm-risk', 'risk-add'],
-    ['issueDialog', 'pm-issue', 'issue-create'], ['documentDialog', 'pm-document', null], ['reportDialog', 'pm-report', null], ['iterateDialog', 'pm-iterate', null]]
-  for (const [name, skill, kind] of dialogs) {
+  const form = bodyOf(code, 'function formDialog(')
+  expect(form).toContain('if (talk && canWrite(p)) {')
+  expect(form).toContain('const start = () => talkDialog(p, title, talk)')
+  expect(form).toContain("openDialog(title, ...body, buttons(closeButton('Cancel'), el('button', { className: 'primary', textContent: 'Preview',")
+  expect(form).toContain('const writes = Boolean(request) && canWrite(p)')
+  expect(form).toContain("claudeLink(p, skill, args), writes ? el('button', { className: 'primary', textContent: 'Preview'")
+  expect(code).not.toContain('Draft with Claude')
+  expect(code).not.toContain("'/draft'")
+  for (const [name, skill, target] of [['logDialog', 'pm-log', 'log'], ['problemDialog', 'pm-problem', 'problem'], ['riskDialog', 'pm-risk', 'risk'], ['issueDialog', 'pm-issue', 'issue']]) {
     const body = bodyOf(code, `function ${name}(p`)
     expect(body).toContain(`'${skill}'`)
-    if (kind) expect(body).toContain(`kind: '${kind}'`)
-    else expect(body).toMatch(/, null, \w+\)$/)
+    expect(body).toContain(`{ target: '${target}', read: () => `)
+  }
+  for (const [name, skill] of [['documentDialog', 'pm-document'], ['reportDialog', 'pm-report'], ['iterateDialog', 'pm-iterate']]) {
+    const body = bodyOf(code, `function ${name}(p`)
+    expect(body).toContain(`'${skill}'`)
+    expect(body).not.toContain('target:')
+    expect(body).toMatch(/, null, \w+\)$/)
   }
   // The + issue dialog no longer links pm-issue in its text: Open in Claude does.
   expect(code).not.toContain('draft it with pm-issue')
-  // The dialog fields the user agreed on.
+  // The dialog fields the user agreed on; + log opens on update log, which hides the entry's fields.
   expect(code).toContain("const LOG_ENTRY_KINDS = ['decision', 'action', 'problem', 'event', 'note']")
+  expect(bodyOf(code, 'function logDialog(p')).toContain("el('select', {}, el('option', { value: 'update', textContent: 'update log' }), ...choices(LOG_ENTRY_KINDS))")
+  expect(bodyOf(code, 'function logDialog(p')).toContain('textRow.hidden = isUpdate()')
   expect(code).toContain("const DOCUMENT_TYPES = ['Exception Report', 'Checkpoint Report', 'End Stage Report', 'End Project Report', 'Lessons Report', 'Free document']")
   for (const field of ["formRow('Cause', cause)", "formRow('Probability', probability)", "formRow('Impact', impact)", "formRow('Owner', owner)", "formRow('Response', response)", "formRow('Actions', actions)"]) {
     expect(bodyOf(code, 'function riskDialog(p')).toContain(field)
@@ -61,28 +73,25 @@ test('every dialog opens Claude with its skill and the fields typed; Preview onl
   expect(bodyOf(code, 'function iterateDialog(p')).toContain("formRow('Work packages', wps)")
 })
 
-test('Draft with Claude: the four dialogs the helper writes carry it, the Open-in-Claude-only ones do not', () => {
-  // wf:contract: Issue #95: a `Draft with Claude` button in + issue, + risk, + problem and + log, only with the helper and .pm/ not read
-  // wf:contract: from git (canWrite); it POSTs { project, target, fields } to /draft and fills the dialog's controls with the answer.
-  // wf:contract: + document, + report and + iteration get none.
+test('the conversation relays Claude, asks with buttons and writes a proposal only on Yes, through the desk', () => {
+  // wf:contract: talkDialog starts a session on /session with { project, target, fields }, long-polls its events and renders them;
+  // wf:contract: a proposal card writes on `Yes, write it` by posting its request to /action or /timesheet, then sends the verdict;
+  // wf:contract: No sends the verdict with the reason typed. Closing or replacing the dialog closes the session.
   const code = script()
-  expect(bodyOf(code, 'function formDialog(')).toContain('const drafting = draft && canWrite(p) ? draftControl(p, draft) : null')
-  expect(bodyOf(code, 'function formDialog(')).toContain("buttons(closeButton('Cancel'), drafting && drafting.button, claudeLink(p, skill, args)")
-  const control = bodyOf(code, 'function draftControl(p, draft) {')
-  expect(control).toContain("textContent: 'Draft with Claude'")
-  expect(control).toContain("post({ project: p.path, target: draft.target, fields: draft.read() }, '/draft')")
-  expect(control).toContain("'Drafting with Claude… '")
-  expect(control).toContain("if (document.getElementById('dialog') !== dialog) return")
-  expect(control).toContain('setField(draft.controls[key], value)')
-  expect(code).toContain("async function post(body, path = '/action') {")
-  for (const [name, target] of [['issueDialog', 'issue'], ['riskDialog', 'risk'], ['problemDialog', 'problem'], ['logDialog', 'log']]) {
-    expect(bodyOf(code, `function ${name}(p`)).toContain(`{ target: '${target}', read: () => `)
-  }
-  for (const name of ['documentDialog', 'reportDialog', 'iterateDialog']) {
-    const body = bodyOf(code, `function ${name}(p`)
-    expect(body).not.toContain('target:')
-    expect(body).toMatch(/, null, \w+\)$/)
-  }
+  const talk = bodyOf(code, 'async function talkDialog(p, title, talk) {')
+  expect(talk).toContain("talkPost({ op: 'start', project: p.path, target: talk.target, fields: talk.read() })")
+  expect(talk).toContain("talkPost({ op: 'poll', id, after })")
+  expect(talk).toContain("talkPost({ op: 'say', id, text })")
+  expect(talk).toContain("if (e.signIn) add(tokenForm(() => talkDialog(p, title, talk)))")
+  expect(bodyOf(code, 'function questionCard(id, e) {')).toContain("talkPost({ op: 'answer', id, question: e.id, answers })")
+  const card = bodyOf(code, 'function proposalCard(id, e) {')
+  expect(card).toContain("textContent: 'Yes, write it'")
+  expect(card).toContain("post(e.request, e.route === 'timesheet' ? '/timesheet' : '/action')")
+  expect(card).toContain("talkPost({ op: 'verdict', id, proposal: e.id, ok, note: text })")
+  expect(card).toContain("settle(false, note.value.trim())")
+  expect(code).toContain("const endTalk = () => { if (talking) post({ op: 'close', id: talking }, '/session').catch(() => {}); talking = null }")
+  expect(bodyOf(code, 'function closeDialog() {')).toContain('endTalk()')
+  expect(bodyOf(code, 'function openDialog(title, ...content) {')).toContain('endTalk()')
 })
 
 test('an empty Problems register points at /pm-problem, in the page and the pane', async ($, on) => {
