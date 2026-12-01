@@ -8,10 +8,11 @@ stage:
   current: 2
   name: Delivery
   start: 2026-11-17
-  continuous: true
+  planned_end: 2026-12-31
 tolerances:
   time: { limit: 0, used: 0, unit: days }
   cost: { limit: 0, used: 0, unit: EUR }
+  effort: { limit: 3, used: 0, unit: hours }
 roles:
   executive: Davide Paci
   senior_user: [Davide Paci]
@@ -52,3 +53,7 @@ approvals:
     by: Davide Paci
     date: 2026-11-23
     note: O-7 redefined as an objectives review ending in a document the Board decides on, approved in chat
+  - decision: stage-2-end-date
+    by: Davide Paci
+    date: 2026-12-01
+    note: "stage 2 no longer continuous, ends 2026-12-31; WP-05 estimated 13 h (about 3 h a week); effort tolerance 3 h, time tolerance 0 days; stated in chat"
