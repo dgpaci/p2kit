@@ -1623,7 +1623,8 @@ function registers(p) {
     empty.length ? el('p', { className: 'dim' }, 'Empty: ', ...empty.flatMap((r, i) => [i ? ' · ' : '', r[1] + ' (' + r[4] + ')', registerAction(p, r[0])])) : null)
 }
 
-// The Daily Log: a filter bar (day, kinds, free text), then a block per day, newest first, its entries in file order; an open action
+// The Daily Log: a filter bar (day, kinds, free text), then a block per day, newest first, its entries newest first too (file order
+// reversed: entries are appended); an open action
 // past its due is red; every column but the entry stays on one line. Each kind has its colour, each source its symbol. The filters
 // are page-local, like the Activity ones: another project starts unfiltered, and the page does not reload itself while a filter is
 // set. A change redraws only the list, so the search box keeps the focus. p.dailyLog is missing on a project built by older code:
@@ -1668,7 +1669,7 @@ function logDays(p, entries, onPick) {
     onchange: () => { pickedActions.has(d.id) ? pickedActions.delete(d.id) : pickedActions.add(d.id); onPick() } }) : null)
   const decorate = list => (tr, i) => { if (onPick) { tr.prepend(pickCell(list[i])); tr.classList.toggle('checked', pickedActions.has(list[i].id)) } return tr }
   return days.map(day => {
-    const list = entries.filter(d => d.date === day)
+    const list = entries.filter(d => d.date === day).reverse()
     const table = tableOf(['', 'Kind', 'Entry', 'Issue', 'Owner', 'Due', 'Status'], list.map(d => dimUnlessOpen(d.status || 'open',
       [d.id, logKind(d), logText(d), d.issue === null ? '' : issueLink(p, d.issue), d.owner, dueCell(d), d.status])), decorate(list))
     if (onPick && table.tHead) table.tHead.rows[0].prepend(el('th', { className: 'sel-col' }))

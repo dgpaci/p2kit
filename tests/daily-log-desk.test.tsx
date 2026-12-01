@@ -28,7 +28,7 @@ const RUN = { command: 'pm-desk', args: '', origin: { kind: 'composer' }, presen
 test('the desk shows a Daily log tab and the overdue actions, in the page and the pane', async ($, on) => {
   // wf:contract: The Daily log is the last section of the Registers tab (board.ts REGISTERS, register.tsx registers), headed "Daily log · <n> open actions" (#75);
   // wf:contract: its open actions add to the Registers tab count.
-  // wf:contract: Its body: a block per day, newest first, the entries in file order; with no log it is named on the "Empty: …" line with /pm-log.
+  // wf:contract: Its body: a block per day, newest first, its entries newest first too (file order reversed); with no log it is named on the "Empty: …" line with /pm-log.
   // wf:contract: Recap, page and pane: in Needs attention one red line per overdue action, "<id> <text> · <owner> · due <due>" (owner part only when set).
   // wf:contract: The page script still contains no "${"; the pane state shape becomes projects-15.
   const files = (path: string) => ({ path, project: FILES[`${path}/.pm/project.yaml`], products: [], workPackages: [], dailyLog: FILES[`${path}/.pm/registers/daily-log.yaml`] })
@@ -40,6 +40,7 @@ test('the desk shows a Daily log tab and the overdue actions, in the page and th
   expect(script).toContain("openActions(p).length + openLogActions(p).length\n")
   expect(script).toContain("['log', 'Daily log', p => logOf(p).length, p => openLogActions(p).length + ' open actions', '/pm-log', dailyLog],\n]")
   expect(script).toContain("...logOf(p).filter(d => d.isOverdue)")
+  expect(script).toContain('const list = entries.filter(d => d.date === day).reverse()\n')
   expect(script).not.toContain('${')
 
   // The pane, from a real read: Portal has one open action, overdue; Plain has no Daily Log.

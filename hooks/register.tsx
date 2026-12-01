@@ -628,10 +628,10 @@ export const register: Register = on => {
             </Text>
           )
         }) },
-            // The Daily Log closes the tab, a block per day, newest first.
+            // The Daily Log closes the tab, a block per day, newest first, its entries newest first too (file order reversed).
             { id: 'log', label: 'Daily log', size: log.length, sub: `${openLogCount} open actions`, skill: '/pm-log', render: () => logDays.flatMap(day => [
           <Text bold>{day}</Text>,
-          ...log.filter(one => one.date === day).map(one => (
+          ...log.filter(one => one.date === day).reverse().map(one => (
             <Text color={one.isOverdue ? 'red' : LOG_KIND_COLORS[one.kind]} dimColor={one.status === 'done'} wrap="truncate-end">
               {[one.id, one.kind, one.text, one.ref, one.register ? `→ ${one.register}` : '', one.issue === null ? '' : `#${one.issue}`, one.owner,
                 one.due ? `due ${one.due}` : '', one.status].filter(Boolean).join(' · ')}

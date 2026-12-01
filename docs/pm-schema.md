@@ -649,7 +649,7 @@ entries:
 - Errors: a parse failure is one error `daily-log.yaml: <reason>` and the list stays empty.
 - The desk: one red line per overdue action in Needs attention (`<id> <text> · <owner> · due
   <due>`), and a Daily log section closing the Registers tab, headed by the open actions: a block per day, newest
-  first, the entries in file order with kind and source, text and ref, issue, owner, due and
+  first, its entries newest first too (file order reversed) with kind and source, text and ref, issue, owner, due and
   status; an overdue due is red, a done action dimmed. Each kind has its colour (event plain,
   decision blue, action amber, problem purple, note green; in the pane cyan, yellow, magenta,
   green), each source a symbol on the page (`⑂` forge, `◎` meeting, `✎` manual).
