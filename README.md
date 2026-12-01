@@ -45,12 +45,18 @@ task's journey from assignment to merge.
   given an owner from the browser page.
   The same desk is a local browser page, where
   checked issues and pull requests are grouped into a work package.
+- **Cross-repo projects.** A project whose `.pm/` lives in one repo while its work is in others lists
+  them under `repos:` in `project.yaml`, each with the label marking the project's items. The desk
+  then reads only those items, names each with its repo (`genropy#498`) and adds the repos up on the
+  Board, Team, Activity and Metrics; a work package names its issues and pull requests one by one in
+  `items:`, and the desk actions run on each item's own repo.
 - **Actions on the desk.** Archive or complete a work package, place it on the roadmap by drag and
   drop, link it, close a note, package issues, attach an item — or all the checked ones — to a work package, create an issue,
   assign or unassign checked items, give checked Daily Log actions an owner, add a Daily Log entry, a problem or a risk, close
   the day's time, commit the project's `.pm/` changes (only those; push on a second confirm): each
   shows the change and writes it on Confirm, without opening a session. After a write the page redraws in place within
-  seconds, keeping its tab, filters and selections: only a write to the forge reads that project's forge again; text — reports, digests, presentations — is still
+  seconds, keeping its tab, filters and selections (a dialog left open holds a reload for a newer desk version until it
+  closes): only a write to the forge reads that project's forge again; text — reports, digests, presentations — is still
   drafted in a session with its skill. Small buttons next to what they act on (*+ log*, *+ problem*, *+ risk*, *+ iteration*,
   *+ document*, *+ report*, a lane's *+ issue*) open a dialog whose *Open in Claude* starts that session with the fields typed.
   In *+ issue*, *+ risk*, *+ problem* and *+ log*, **Preview talks with Claude** in the dialog itself: the helper holds a
@@ -64,7 +70,7 @@ task's journey from assignment to merge.
   In the browser the writes need **Python 3** (a standard-library helper the mod starts); without
   it the page writes nothing and the dialogs open Claude only. What acts directly and why: [docs/scope.md](docs/scope.md).
 - **Work themes.** The work packages of a stage run in parallel; one linked with `/pm-link` to an
-  issue, a milestone or a branch shows the phases of the phased-workflow plan found on its branch,
+  issue, a milestone, a branch or issues and pull requests named one by one (`items:`) shows the phases of the phased-workflow plan found on its branch,
   each with what it adds, read with local git — or, with no plan, a bar of its milestone's closed
   items — with internal notes on its commits kept in `.pm/registers/commit-notes.yaml`, and the
   forge state of its issue or milestone and pull requests (GitHub or Forgejo, read-only), flagged
@@ -73,21 +79,19 @@ task's journey from assignment to merge.
 - **Light by default.** The `light` tailoring profile keeps only what a small project needs;
   `full` adds the rest.
 
-Status: phase 1 skeleton, under development.
-
 ## Skills
 
 | Skill | Does |
 |---|---|
 | `/pm-start-up` | turns a project mandate into a Project Brief and creates `.pm/project.yaml` |
 | `/pm-initiate` | drafts the Project Initiation Documentation (light profile) and the first stage |
-| `/pm-link` | links a work package to a forge issue, a milestone or a branch (`.pm/work-packages/`) |
+| `/pm-link` | links a work package to a forge issue, a milestone, a branch or issues and pull requests named one by one, also across repos (`items:`; `.pm/work-packages/`) |
 | `/pm-issue` | drafts a work package's forge issue with the readiness headings, creates it after your OK and records `issue:` |
 | `/pm-package` | groups issues and pull requests into a work package: a forge milestone they join, after your OK, and `WP-<nn>.md` linked to it |
 | `/pm-iterate` | opens or closes a timeboxed iteration of the stage — goal, dates, work packages, result — after your OK (`.pm/registers/iterations.yaml`) |
 | `/pm-retro` | runs a retrospective: lessons and actions in the Lessons Log after your OK, each action opened as a forge issue after its own OK (`.pm/registers/lessons.yaml`) |
 | `/pm-risk` | keeps the Risk Register: how each risk is handled, Claude's verdict on that response (adequate or not), closure only on your confirmation; each change after your OK (`.pm/registers/risks.yaml`) |
-| `/pm-log` | updates the Daily Log: the day's forge events from the desk's data, plus decisions, actions and problems from a meeting transcript or your notes, after your OK; a problem goes to a register or a forge issue after its own OK (`.pm/registers/daily-log.yaml`); the day's time from the local time log goes to your timesheet after its own OK (`.pm/timesheets/<login>/<yyyy-mm>.yaml`, and the issues' tracked times on Forgejo) |
+| `/pm-log` | updates the Daily Log: the day's forge events from the desk's data, plus decisions, actions and problems from a meeting transcript or your notes, after your OK; a problem goes to a register or a forge issue after its own OK (`.pm/registers/daily-log.yaml`); the day's time from the local time log goes to your timesheet after its own OK (`.pm/timesheets/<login>/<yyyy-mm>.yaml`, and the issues' tracked times on Forgejo), and so does time the clock missed, recorded by hand |
 | `/pm-roadmap` | proposes the Now / Next / Later order of the open work packages, writes `horizon` and `rank` after your OK and generates `.pm/roadmap.md` and `.pm/roadmap-external.md` |
 | `/pm-present` | writes the presentation of a work package for its users and the Board — what is new, what improves, how it works — and saves it after your OK (`.pm/presentations/`) |
 | `/pm-archive` | sets a completed work package `archived` after your OK, so it leaves the desk's work themes |
