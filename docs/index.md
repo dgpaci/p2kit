@@ -27,7 +27,8 @@ The screenshots below come from a demo project, *Webshop renewal*, on the fictio
 | report | `/pm-digest` (weekly, for the alignment meeting), `/pm-report` (Highlight Report for the Board), `/pm-document` (exception, end stage, end project and other reports, specs, manuals) |
 | handle problems | `/pm-problem`: add a problem to the register and, on request, its report for the Board — impact, options, recommendation — and its decision |
 | keep a diary | `/pm-log`: forge events, meeting decisions and actions |
-| account for time | the desk clock for your own time, `/pm-log` to write the day to your timesheet; the work packages' actual follows |
+| account for time | the desk clock for your own time, *Close the day…* or `/pm-log` to write the day to your timesheet (`/pm-log` also records time the clock missed); the work packages' actual follows |
+| follow work spread over several repos | `repos:` in `project.yaml`: the desk reads the project's labelled items in each repo and names them with it (`genropy#498`); a work package lists them in `items:` |
 | handle risks | `/pm-risk`: how each risk is handled, an adequate / not adequate verdict, closure on your confirmation |
 | learn | `/pm-retro`: what to keep, what to change, actions opened as issues |
 
@@ -80,9 +81,23 @@ The other tabs: **Activity** (milestones, open issues and pull requests, with a 
 package or assign many at once), **Documents** (the `.pm/` products; a Markdown document opens as a
 readable HTML page when the desk helper serves the page), **Registers** (risks with their response
 and Claude's verdict on it, approvals, problems, lessons, iterations, then the Daily Log, each kind
-of entry in its own colour and filterable by day, kind and text, its open actions checked and given
+of entry in its own colour, newest first, filterable by day, kind and text, its open actions checked and given
 an owner with *Assign to…*, which offers every person of `roles` and `team.people`; a high risk stays in *Needs
 attention* until its response is adequate and you confirm the closure).
+
+**The project head** (browser page with the helper) carries the day's routine: *⏱ Start clock* records
+your own time on the project, an issue or a meeting; *Close the day…* shows the day's lines and
+writes them to your timesheet (on Forgejo, *Send to Forgejo* adds them to the issues' tracked times);
+*Commit .pm/…* shows the branch, the files and the diff and commits `.pm/` alone, with *Push* as a
+second confirm. After any write the page redraws in place, keeping its tab, filters and selections.
+
+**Talking with Claude in a dialog.** *Preview* in *+ issue*, *+ risk*, *+ problem* and *+ log* opens a
+conversation in the dialog itself: a headless Claude following the skill drafts from what you typed —
+*+ log* opens on *update log*, the day's forge events and time — asks with buttons when the choice is
+yours, and proposes each write as a card with its preview. *Yes, write it* writes it; *No* tells Claude
+why. Entries of one register are numbered in sequence and answered in order. It signs in with a Claude
+token (`claude setup-token`, pasted once in *Claude token* on the desk head) and each turn runs on your
+Claude account.
 
 ## A task from assignment to merge
 
@@ -117,9 +132,11 @@ both at the same time. Take issue #12 of WP-02, *Three-step checkout*.
 
 - It never records a Board decision on its own: approvals, a completed work package, a met
   objective are written only after you state them.
-- Every change from the desk shows a preview first and writes on *Confirm*; forge writes go through
+- Every change from the desk shows a preview first and writes on *Confirm* — or, for what Claude
+  proposes in a dialog, on *Yes, write it*: Claude itself writes nothing. Forge writes go through
   `gh` or `fj`, already authenticated on your machine.
-- It does not commit `.pm/`: you commit it with the code, when you decide.
+- It does not commit `.pm/`: you commit it with the code, or from the desk's *Commit .pm/…*, when
+  you decide.
 
 Installation and the list of skills: [README](https://github.com/dgpaci/p2kit#readme). The `.pm/` format:
 [pm-schema.md](pm-schema.md). Scope and desk actions: [scope.md](scope.md).

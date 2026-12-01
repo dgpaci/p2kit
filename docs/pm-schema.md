@@ -655,14 +655,14 @@ entries:
   green), each source a symbol on the page (`⑂` forge, `◎` meeting, `✎` manual).
 - On the page a filter bar heads the list: a day, the kinds present (none picked = all) and a
   free-text search on id, kind, source, text, ref, register, owner, due, status and `#issue`
-  (every word must match). The filters are page-local and reset for another project; while one
-  is set the page does not reload itself.
+  (every word must match). The filters are page-local and reset for another project; the
+  page's redraw keeps them (### Desk actions → *Browser page*).
 - With the desk helper, each open action on the page has a checkbox; a bar over the list assigns
   the checked ones to a person of the roles or `team.people`, by name, or removes their owner.
   The helper previews the lines before and after and, on Confirm, writes only `owner:` of each
   line — replaced in place, added before `due:` or `status:` (else last), or removed — and leaves
   out, with the reason, an entry that is no open action or already has that owner. An entry not
-  written as one flow-map line is refused. While an action is checked the page does not reload.
+  written as one flow-map line is refused. The checks survive the page's redraw.
 
 ## Time log
 
@@ -757,7 +757,7 @@ today and, after the user's OK, saves it as `reports/<date>-highlight.md` and se
 What acts directly and what opens a session is set in [scope.md](scope.md). An action changes one
 line of one `.pm/` file — or, for a package, the forge and one new work package file; for Place, the
 `rank:` lines of its horizon when renumbered — only after a preview the PM confirms; nothing is
-committed.
+committed except by *Commit .pm/*, the PM's own action.
 
 | Action | Change | Allowed |
 |---|---|---|
@@ -775,6 +775,9 @@ committed.
 | Assign to many | one `PATCH issues/<n>` per picked item, the login added to or removed from its `assignees` | open items that login does not hold (add) or holds (remove), 1–50; a login of `team.people` |
 | New issue | `POST issues` with `title`, `body`, and optionally `milestone` (the work package's, `number` on GitHub, `id` on Forgejo) and `assignees` (one login) | a title; a work package whose `milestone:` exists on the forge; a login of `team.people` |
 | Attach to a work package | `PATCH issues/<n>` with `milestone:` the key of the work package's milestone (`number` on GitHub, `id` on Forgejo); for a work package without `milestone:`, first the milestone named after its title (created, or reused when one carries that title), and after the patch its `milestone:` key | an open item; a work package whose `milestone:` exists on the forge, or one with a title and no `milestone:` |
+| Attach to… | as Attach to a work package, for every checked item in one preview | 1–50 items; closed and already attached ones left out |
+| Close the day | the day's lines of `.pm/timesheets/<login>/<yyyy-mm>.yaml` (`server/timesheet.py`); on Forgejo, on a second confirm, the issues' tracked times | a day with time logged on the project, no clock still adding to it |
+| Commit .pm/ | a git commit of the `.pm/` changes alone on the checked-out branch; the push on a second confirm | a branch, changes under `.pm/` |
 
 **Cross-repo actions.** On a project listing `repos:` every forge action goes to the item's own repo, resolved by the desk
 helper from `repos:` (never the origin). An item travels as its reference, `repo#<n>`:
@@ -827,7 +830,16 @@ write. Refused: a closed item, an item already in that milestone, a work package
 of an open issue or pull request on a work package (the drag dock or a Board lane): those with a
 milestone that are not archived or cancelled, less the one the item is already in, and those with
 a title and no milestone that are not completed. Rows carry no per-row select for it; a checked
-group goes through *+ work package*. Hidden on a read-only project.
+group goes through *Attach to…* (below) or *+ work package*. Hidden on a read-only project.
+
+**Attach to…** (issue #93). `{ kind: 'wp-attach', wp: 'WP-<nn>', numbers: [<n> | 'repo#<n>', …] }`, from
+*Attach to…* in the selection bar of the Activity and Team tabs: the checked items, 1–50, in one preview.
+On a project without `repos:` they go into the work package's milestone, created after its title when it
+has none, as in *Attach to a work package* (preview `wp-attach-milestone`, each item with its milestone
+before); on a cross-repo project their references join its `items:` in one file write and the forge is
+only read (`wp-attach-items`). Closed items, and those already in that milestone or in `items:`, are
+listed as *Left out*; the action is refused when nothing is left, and on a completed, archived or
+cancelled work package.
 
 **Place.** `{ kind: 'wp-place', target: 'WP-<nn>', horizon: 'now' | 'next' | 'later' | '', beside?:
 'WP-<nn>', side?: 'above' | 'below' }`, from a drag and drop in the Work packages tab (issue #67): an
@@ -851,6 +863,22 @@ created. Refused: a title empty, longer than 200 characters or of more than one 
 milestone is missing on the forge; a closed milestone is allowed and flagged. *Open in Claude* in the
 dialog drafts it with `pm-issue` instead, with the readiness headings. Starting the work is not a desk
 action: the developer does it from their forge desk's Solve. Hidden on a read-only project.
+
+**Close the day** (issue #93). *Close the day…* in the project head opens a dialog on today, another
+past day picked in it. `POST /timesheet { op, project, date, hash?, replace?, login? }` runs
+`server/timesheet.py` as `/pm-log` does (### Timesheets): `show` drafts the day's lines on this project
+with their hash and writes nothing; `write` writes them only while the draft keeps that hash, with
+`replace: true` when the day is already in the timesheet; `push`, on Forgejo and on its own confirm
+(*Send to Forgejo*), adds the issue lines to their tracked times. A running clock that still adds time
+to the day hides *Write*. Time the clock missed is recorded with `/pm-log`. Nothing is committed.
+
+**Commit .pm/** (issue #93). *Commit .pm/…* in the project head. `POST /commit { op, project, hash?,
+message? }`: `show` previews the branch (warned when it is not the default one), the changed files under
+`.pm/` with their status and the diff (cut at 200 KB), a generated message (`chore(pm): update the daily
+log, WP-05 and the timesheet`) and the hash; `commit` stages and commits `.pm/` alone (`git commit
+--only`, other staged changes stay staged) only while the changes keep that hash, with the message as
+edited (at most 2000 characters); `push`, on its own confirm, pushes the branch (`-u origin` when it has
+no upstream). Refused: a checkout with no `.pm/`, a detached HEAD, nothing to commit.
 
 **Contextual actions** (issue #94). Each sits, as a small button, next to what it acts on and opens a
 dialog of fields: *+ log* by the Daily log, *+ problem* by Problems, *+ risk* by Risks, *+ iteration* by
@@ -927,11 +955,22 @@ when missing) — the Documents tab links its `.md` files there, and to the file
 `POST /action` returns `{ preview, hash }`, and the same request with `confirm: <hash>` applies it
 only if the preview, computed again, has the same hash; `POST /session` holds a conversation with Claude (above). A request is refused (403) unless its
 `Host` is `127.0.0.1:<port>` or `localhost:<port>`, its `Origin` the same, and its `X-P2kit-Token`
-the page's token; only projects of the registry are touched. After a write the helper prints
-`changed <path>` and stamps `~/.claude/p2kit/desk-changed.json` (`{ at, project }`, `at` in epoch ms);
-the mod reads the projects again, and the page reloads once the snapshot's `refreshedAt` moves.
-Every other session reads the forge again, past its cache, when the stamp is newer than its last
-read, so none writes the desk back with the state before the change. Forge writes use `gh api` on GitHub and the `fj` token on Forgejo. With no
+the page's token; only projects of the registry are touched. `/timesheet` and `/commit` (above) are
+held to the same checks. After a write the helper prints `changed <pm|forge> <path>` — `pm` when only
+`.pm/` files changed, `forge` when the forge was written too; a commit prints nothing — and stamps
+`~/.claude/p2kit/desk-changed.json` (`{ at, project, scope, forgeAt }`, times in epoch ms, `forgeAt` the
+last forge write of each project). The mod reads the projects again: a `pm` write forces no forge read,
+a `forge` write forces only that project's open items and work-package state, never the flow. Every
+other session does the same for a project whose `forgeAt` is newer than its last read, so none writes
+the desk back with the state before the change.
+
+The page never reloads on its own: after an action, and every 60 s, it reads `/` from the helper and
+redraws in place, keeping the route, the tab, the filters and the selections (a checked item that
+closed leaves the selection); the 60 s pass waits while a dialog, a drag or a typed field is active.
+It reloads only when the served script differs from its own — a new version of the desk — and takes
+a restarted helper's token without reloading. An open dialog holds that reload until it closes, its
+conversation with Claude ended first (issue #106): several sessions on different p2kit versions all
+write the desk. Forge writes use `gh api` on GitHub and the `fj` token on Forgejo. With no
 `python3`, *Open in browser* opens the file: Archive, Link, + work package and note buttons become
 links to a session with their skill, the contextual dialogs offer *Open in Claude* only, and the
 others are not offered.
