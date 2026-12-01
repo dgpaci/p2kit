@@ -89,9 +89,21 @@ test('the conversation relays Claude, asks with buttons and writes a proposal on
   expect(card).toContain("post(e.request, e.route === 'timesheet' ? '/timesheet' : '/action')")
   expect(card).toContain("talkPost({ op: 'verdict', id, proposal: e.id, ok, note: text })")
   expect(card).toContain("settle(false, note.value.trim())")
-  expect(code).toContain("const endTalk = () => { if (talking) post({ op: 'close', id: talking }, '/session').catch(() => {}); talking = null }")
+  expect(code).toContain("const endTalk = () => { const id = talking; talking = null; return id ? post({ op: 'close', id }, '/session').catch(() => {}) : Promise.resolve() }")
   expect(bodyOf(code, 'function closeDialog() {')).toContain('endTalk()')
   expect(bodyOf(code, 'function openDialog(title, ...content) {')).toContain('endTalk()')
+})
+
+test('an open dialog holds the reload a new version of the desk asks for, until it closes', () => {
+  // wf:contract: a desk written by another version of p2kit (another session) never reloads the page under an open dialog:
+  // wf:contract: the reload waits for the dialog to close, and the conversation is closed before the page goes.
+  const code = script()
+  const redraw = bodyOf(code, 'async function redrawFresh(orReload) {')
+  expect(redraw).toContain('if (dialogOpen) reloadOnClose = true')
+  expect(redraw).toContain('else location.reload()')
+  const close = bodyOf(code, 'function closeDialog() {')
+  expect(close).toContain('const ending = endTalk()')
+  expect(close).toContain('if (reloadOnClose) return void ending.then(() => location.reload())')
 })
 
 test('an empty Problems register points at /pm-problem, in the page and the pane', async ($, on) => {
