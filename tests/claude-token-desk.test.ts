@@ -10,13 +10,12 @@ const script = () => {
 }
 const bodyOf = (code: string, start: string) => code.split(start)[1].split('\n}\n')[0]
 
-test('Claude token: a failed sign-in in Draft with Claude asks for it, and the desk head keeps it', () => {
-  // wf:contract: A draft refused with signIn shows the token field in the dialog and drafts again once it is saved; the token goes
-  // wf:contract: to POST /claude-token once and is never read back. The overview head carries the Claude token button.
+test('Claude token: a failed sign-in in a conversation asks for it, and the desk head keeps it', () => {
+  // wf:contract: A conversation whose Claude cannot sign in (an error event with signIn) shows the token field and starts again once it
+  // wf:contract: is saved; the token goes to POST /claude-token once and is never read back. The overview head carries the Claude token button.
   const code = script()
   expect(code).toContain("throw Object.assign(new Error(answer.error || 'HTTP ' + res.status), { signIn: Boolean(answer.signIn) })")
-  expect(bodyOf(code, 'function draftControl(p, draft) {')).toContain('if (failure && failure.signIn) return status.replaceChildren(')
-  expect(bodyOf(code, 'function draftControl(p, draft) {')).toContain('tokenForm(() => button.onclick())')
+  expect(bodyOf(code, 'async function talkDialog(p, title, talk) {')).toContain('if (e.signIn) add(tokenForm(() => talkDialog(p, title, talk)))')
   const form = bodyOf(code, 'function tokenForm(then) {')
   expect(form).toContain("type: 'password'")
   expect(form).toContain("post({ op: 'set', token: input.value }, '/claude-token')")

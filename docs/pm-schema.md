@@ -857,8 +857,9 @@ dialog of fields: *+ log* by the Daily log, *+ problem* by Problems, *+ risk* by
 Iterations (next to the register's title, or its name on the *Empty* line), *+ document* on the
 Documents tab, *+ report* in the recap's Next report card, *+ issue* on the Board lanes. Every dialog
 has *Open in Claude*: a link to a session with the skill (`pm-log`, `pm-problem`, `pm-risk`,
-`pm-iterate`, `pm-document`, `pm-report`, `pm-issue`) and the fields as typed. *+ log*, *+ problem*,
-*+ risk* and *+ issue* also have *Preview*, the helper's write — `{ kind: 'log-add', type, text,
+`pm-iterate`, `pm-document`, `pm-report`, `pm-issue`) and the fields as typed — with the helper, only the
+dialogs below lack it. *+ log*, *+ problem*, *+ risk* and *+ issue* have *Preview* instead, a conversation
+with Claude (below) whose proposals are the helper's writes — `{ kind: 'log-add', type, text,
 owner?, due? }`, `{ kind: 'problem-add', title, type, priority }`, `{ kind: 'risk-add', title, cause?,
 category, probability, impact, owner?, response?, actions? }`, `issue-create` — shown only with the
 helper and never on a read-only project; the others open Claude only. The appended lines are
@@ -866,30 +867,45 @@ helper and never on a read-only project; the others open Claude only. The append
 `addRisk` in `hooks/edits.ts`, on the shared cases; the id is the next after the highest of the
 file, and a file whose list is not its last top-level key is refused.
 
-**Draft with Claude** (issue #95). *+ issue*, *+ risk*, *+ problem* and *+ log* — the dialogs the
-helper writes — also have *Draft with Claude*, with the helper and never on a read-only project.
-`POST /draft { project, target: 'issue' | 'risk' | 'problem' | 'log', fields }` (the dialog as typed,
-rough notes included) runs `claude -p` in the project's folder with the target's skill (`pm-issue`,
-`pm-risk`, `pm-problem`, `pm-log`) in draft mode: tools `Skill,Read` only, `--json-schema` of the
-target's fields (issue: `title`, `body` under the readiness headings; risk: `title`, `cause`,
-`category`, `probability`, `impact`, `response`, `actions`; problem: `title`, `type`, `priority`; log:
-`kind`, `text`, `owner`, `due`), no session saved, no MCP server, a 120 s timeout after which the run
-is killed. It answers `{ fields, dropped, remarks, model, seconds, cost }` — `remarks` is Claude's note
-to the user (assumptions, what is missing), kept out of the fields — each field checked by the rule the
-helper writes it with — an enum outside its list, an owner who is no person of the project, a due day
-not `yyyy-mm-dd` are dropped and named in `dropped` — or a 409 with the reason (`claude` not found,
-timeout, an error from Claude, no usable field). The page fills the dialog's fields with it (an empty
-value or an option the select lacks leaves the field as it is) and shows model, seconds, cost and the
-remarks on one line; the user edits them, then *Preview* and *Confirm* write as above. **Nothing is written by
-the draft**: not by Claude, which has no write tool, nor by the helper. Each click is one Claude call,
-billed to the user's Claude account: the model is `--draft-model` of the helper, else
-`$P2KIT_DRAFT_MODEL`, else `sonnet` (`haiku` is the cheap one). A draft runs outside the lock of the
-actions, so the desk keeps working while it runs; closing the dialog drops its late answer.
+**Conversations with Claude** (issue #104, replacing #95's Draft with Claude). In *+ issue*, *+ risk*,
+*+ problem* and *+ log* — the dialogs whose entries the helper writes — *Preview* opens a conversation
+in the dialog, with the helper and never on a read-only project; *+ log* opens on the kind *update log*,
+which hides the entry's fields and asks for the day's update (forge events from the snapshot, then the
+day's time). `POST /session { op: 'start', project, target: 'issue' | 'risk' | 'problem' | 'log', fields }`
+starts `claude -p` in the project's folder (`server/desk_session.py`): stream-json both ways, the helper
+answering its permission prompts (`--permission-prompt-tool stdio`), tools `Read,Grep,Glob,AskUserQuestion`
+only, `--setting-sources project,local`, no MCP server, no session saved, and `CLAUDE_CODE_PLUGIN_DIRS`
+dropped — so none of the user's own CLAUDE.md, plugins or hooks. Its first message names the target's
+skill file in this plugin (`skills/<skill>/SKILL.md`), what the dialog asks, the day, the snapshot's
+path and the fields as typed; the rules appended to its system prompt forbid any write. Reads are allowed
+only inside the project, this plugin and `~/.claude/p2kit`; any other tool is denied. It answers `{ id, model }`.
+
+`{ op: 'poll', id, after }` waits up to 25 s for the events after the `after`-th and answers
+`{ events, closed }`. Events: `you` (the user's words), `text` (Claude's reply, its proposal blocks taken
+out), `busy` and `idle` (a turn starts, ends), `question` (`{ id, questions }` of AskUserQuestion),
+`answered`, `proposal`, `verdict`, `error` (`signIn: true` when Claude could not sign in). `{ op: 'say',
+id, text }` is a user turn; `{ op: 'answer', id, question, answers: { <question>: <label or text> } }`
+answers a question; `{ op: 'close', id }` ends Claude, as closing or replacing the dialog does. A
+session idle 15 minutes ends; at most four run, the oldest closed first.
+
+Claude writes each write as a fenced `p2kit-action` block holding one JSON object: `log-add`,
+`risk-add`, `problem-add`, `issue-create` as for *Preview* above, or `{ kind: 'timesheet', date }`. The
+helper previews it with its own rules — the action's preview, or `server/timesheet.py show` for the
+day — and emits a `proposal { id, summary, route: 'action' | 'timesheet', request, preview | timesheet }`;
+a block that is no JSON, of another kind or refused by the rules goes back to Claude, which corrects it.
+The page shows each proposal as a card with its preview: *Yes, write it* posts `request` to `/action`
+(it carries the preview's `confirm` hash) or `/timesheet` (`op: write` with the draft's hash) — the
+ordinary paths, with their lock and their refusal of a changed file — then `{ op: 'verdict', id,
+proposal, ok: true }`; *No* sends `ok: false` and the reason typed. Once no proposal is pending the
+helper tells Claude the verdicts in one message. **Nothing is written by the conversation itself.**
+Each turn is a Claude call billed to the user's Claude account: the model is `--draft-model` of the
+helper, else `$P2KIT_DRAFT_MODEL`, else `sonnet`. A conversation runs outside the lock of the actions.
 
 **Claude token.** The headless Claude signs in with the token of the desk when one is set, else with
-the `claude` CLI's own login — which the Desktop app does not provide and which expires. A draft whose
-Claude cannot sign in answers a 409 with `signIn: true`, and the dialog shows a token field: the token
-`claude setup-token` prints (valid a year), saved with *Save token*, after which the draft runs again.
+the `claude` CLI's own login — which the Desktop app does not provide and which expires. A conversation
+whose Claude cannot sign in ends with an `error` event carrying `signIn: true`, and the dialog shows a token
+field: the token `claude setup-token` prints (valid a year), saved with *Save token*, after which the
+conversation starts again.
 *Claude token* in the desk head shows whether one is set, replaces it or removes it.
 `GET /claude-token` answers `{ set, source }` (`keychain`, `environment` for an inherited
 `CLAUDE_CODE_OAUTH_TOKEN`, or null); `POST /claude-token { op: 'set', token } | { op: 'clear' }` keeps
@@ -906,7 +922,7 @@ started) and writes nothing else; the helper writes `~/.claude/p2kit/desk-server
 (`server/doc_page.py`: a Markdown subset, everything escaped, no script; 403 for any other file, 404
 when missing) — the Documents tab links its `.md` files there, and to the file itself without the helper;
 `POST /action` returns `{ preview, hash }`, and the same request with `confirm: <hash>` applies it
-only if the preview, computed again, has the same hash; `POST /draft` drafts a dialog's fields (above). A request is refused (403) unless its
+only if the preview, computed again, has the same hash; `POST /session` holds a conversation with Claude (above). A request is refused (403) unless its
 `Host` is `127.0.0.1:<port>` or `localhost:<port>`, its `Origin` the same, and its `X-P2kit-Token`
 the page's token; only projects of the registry are touched. After a write the helper prints
 `changed <path>` and stamps `~/.claude/p2kit/desk-changed.json` (`{ at, project }`, `at` in epoch ms);

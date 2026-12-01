@@ -53,12 +53,13 @@ task's journey from assignment to merge.
   seconds, keeping its tab, filters and selections: only a write to the forge reads that project's forge again; text — reports, digests, presentations — is still
   drafted in a session with its skill. Small buttons next to what they act on (*+ log*, *+ problem*, *+ risk*, *+ iteration*,
   *+ document*, *+ report*, a lane's *+ issue*) open a dialog whose *Open in Claude* starts that session with the fields typed.
-  In *+ issue*, *+ risk*, *+ problem* and *+ log*, **Draft with Claude** turns rough notes into the dialog's fields: the
-  helper runs a headless Claude with the skill, read-only, and fills them for you to edit; *Preview* and *Confirm* still do
-  the write — Claude writes nothing. Each click is one Claude call on your account, on `sonnet` by default
-  (`P2KIT_DRAFT_MODEL=haiku`, or the helper's `--draft-model`, to change it). It signs in with a **Claude token**: run
-  `claude setup-token` once, paste the token in *Claude token* on the desk head (or in the dialog when a draft asks for
-  it); it is kept in the macOS Keychain and lasts a year.
+  In *+ issue*, *+ risk*, *+ problem* and *+ log*, **Preview talks with Claude** in the dialog itself: the helper holds a
+  headless Claude following the skill, which drafts from what you typed (or from nothing: *+ log* opens on *update log*,
+  the day's forge events and time), asks with buttons when a choice is yours, and proposes each write as a card with its
+  preview. **Yes, write it** writes it as the desk's own actions do; No tells Claude why. Claude itself writes nothing.
+  Each turn is a Claude call on your account, on `sonnet` by default (`P2KIT_DRAFT_MODEL=haiku`, or the helper's
+  `--draft-model`, to change it). It signs in with a **Claude token**: run `claude setup-token` once, paste the token in
+  *Claude token* on the desk head (or in the dialog when the conversation asks for it); it is kept in the macOS Keychain and lasts a year.
   In the browser the writes need **Python 3** (a standard-library helper the mod starts); without
   it the page writes nothing and the dialogs open Claude only. What acts directly and why: [docs/scope.md](docs/scope.md).
 - **Work themes.** The work packages of a stage run in parallel; one linked with `/pm-link` to an

@@ -941,163 +941,220 @@ class CommitPm(unittest.TestCase):
             self.run_op(op='show')
 
 
-class FakeClaude:
-    """The headless Claude of Draft with Claude: records the call and answers as told."""
+FAKE_CLAUDE = r"""#!PYTHON
+# A headless Claude over stream-json for the tests: answers each user message as its first word says.
+import json, os, sys
+def out(m): print(json.dumps(m), flush=True)
+def text(t): out({'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': t}]}})
+def result(): out({'type': 'result', 'subtype': 'success', 'is_error': False, 'result': '', 'total_cost_usd': 0.01})
+with open(os.environ['FAKE_LOG'], 'a') as h:
+    h.write(json.dumps({'argv': sys.argv[1:], 'token': os.environ.get('CLAUDE_CODE_OAUTH_TOKEN'), 'dirs': os.environ.get('CLAUDE_CODE_PLUGIN_DIRS')}) + '\n')
+n = 0
+for line in sys.stdin:
+    m = json.loads(line)
+    with open(os.environ['FAKE_LOG'], 'a') as h:
+        h.write(json.dumps(m) + '\n')
+    if m['type'] == 'control_request':
+        out({'type': 'control_response', 'response': {'subtype': 'success', 'request_id': m['request_id'], 'response': {}}})
+    elif m['type'] == 'control_response':
+        text('tool ' + json.dumps(m['response']['response'])); result()
+    elif m['message']['content'].startswith('Read '):
+        text('Here it is.\n```p2kit-action\n{"kind": "log-add", "type": "decision", "text": "ship on Friday"}\n```\n'
+             '```p2kit-action\nnot json\n```\n```p2kit-action\n{"kind": "wp-status", "wp": "WP-01"}\n```')
+        result()
+    elif m['message']['content'] == 'ASK':
+        n += 1
+        out({'type': 'control_request', 'request_id': f'q{n}', 'request': {'subtype': 'can_use_tool', 'tool_name': 'AskUserQuestion',
+             'input': {'questions': [{'question': 'Red or blue?', 'options': [{'label': 'Red'}, {'label': 'Blue'}]}]}}})
+    elif m['message']['content'].startswith('TOOL '):
+        _, tool, path = m['message']['content'].split(' ', 2)
+        n += 1
+        out({'type': 'control_request', 'request_id': f't{n}', 'request': {'subtype': 'can_use_tool', 'tool_name': tool, 'input': {'file_path': path}}})
+    elif m['message']['content'] == 'DIE':
+        sys.stderr.write('Invalid API key - Please run /login\n')
+        sys.exit(1)
+    else:
+        text('ok: ' + m['message']['content'].splitlines()[0]); result()
+"""
 
-    def __init__(self, answer=None, code=0, stdout=None, stderr='', error=None):
-        self.answer, self.code, self.stdout, self.stderr, self.error = answer, code, stdout, stderr, error
-        self.calls = []
 
-    def __call__(self, command, cwd, prompt, timeout, token=None):
-        self.calls.append({'command': command, 'cwd': cwd, 'prompt': prompt, 'timeout': timeout, 'token': token})
-        if self.error:
-            raise self.error
-        return self.code, self.stdout if self.stdout is not None else json.dumps(self.answer), self.stderr
-
-    def flag(self, name):
-        command = self.calls[-1]['command']
-        return command[command.index(name) + 1]
-
-
-def claude_answer(fields, cost=0.0123, **extra):
-    return {'type': 'result', 'subtype': 'success', 'is_error': False, 'result': json.dumps(fields), 'structured_output': fields, 'total_cost_usd': cost, **extra}
-
-
-class Draft(unittest.TestCase):
-    """Draft with Claude: a headless Claude drafts a dialog's fields with the target's skill; nothing is written."""
+class LiveSession(unittest.TestCase):
+    """A + dialog's live Claude (issue #104): proposals previewed by the helper, questions and verdicts relayed, nothing written."""
 
     def setUp(self):
         self.p = Project()
         self.p.write('.pm/project.yaml', PEOPLE)
+        self.claude = os.path.join(self.p.home, 'claude')
+        with open(self.claude, 'w') as handle:
+            handle.write(FAKE_CLAUDE.replace('PYTHON', ds.sys.executable))
+        os.chmod(self.claude, 0o755)
+        self.log = os.path.join(self.p.home, 'claude.log')
+        patcher = unittest.mock.patch.dict(ds.os.environ, {'FAKE_LOG': self.log, 'CLAUDE_CODE_PLUGIN_DIRS': '/somewhere'})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.sessions = ds.Sessions()
+        self.addCleanup(self.sessions.close_all)
 
     def tearDown(self):
         self.p.temp.cleanup()
 
-    def draft(self, target, fields, fake, **options):
-        options.setdefault('token', lambda: None)
-        return ds.run_draft(self.p.home, {'project': self.p.root, 'target': target, 'fields': fields}, run=fake, claude='/bin/claude', day='2026-11-27', **options)
+    def start(self, target='log', fields=None):
+        answer = ds.start_session(self.p.home, {'project': self.p.root, 'target': target, 'fields': fields or {'kind': 'update', 'text': ''}},
+                                  self.sessions, 'haiku', claude=self.claude, token=lambda: 'sk-ant-oat01-abc', day='2026-12-01')
+        return self.sessions.get(answer['id'])
 
-    def test_an_issue_draft_runs_claude_read_only_in_the_project_with_its_skill_and_schema(self):
-        fake = FakeClaude(claude_answer({'title': 'Export the daily log as CSV', 'body': '## Why\nx\n\n## What changes\ny\n\n## Done when\nz',
-                                         'remarks': 'No work package\ngiven.'}))
-        before = {name: self.p.read(name) for name in ('.pm/project.yaml', '.pm/work-packages/WP-01.md', '.pm/registers/commit-notes.yaml')}
-        answer = self.draft('issue', {'title': 'csv export', 'body': 'daily log as csv from the desk', 'wp': 'WP-01'}, fake)
-        call = fake.calls[0]
-        self.assertEqual(call['cwd'], self.p.root)
-        self.assertEqual(call['timeout'], ds.DRAFT_TIMEOUT)
-        self.assertEqual(call['command'][:2], ['/bin/claude', '-p'])
-        self.assertEqual(fake.flag('--tools'), 'Skill,Read')
-        self.assertEqual(fake.flag('--output-format'), 'json')
-        self.assertEqual(fake.flag('--model'), 'sonnet')
-        self.assertIn('--no-session-persistence', call['command'])
-        self.assertIn('--strict-mcp-config', call['command'])
-        self.assertIn('Draft only', fake.flag('--append-system-prompt'))
-        schema = json.loads(fake.flag('--json-schema'))
-        self.assertEqual(sorted(schema['properties']), ['body', 'remarks', 'title'])
-        self.assertIn('p2kit:pm-issue', call['prompt'])
-        self.assertIn('.pm/work-packages/WP-01.md', call['prompt'])
-        self.assertIn('daily log as csv from the desk', call['prompt'])
-        self.assertEqual(answer['fields']['title'], 'Export the daily log as CSV')
-        self.assertTrue(answer['fields']['body'].startswith('## Why'))
-        self.assertEqual((answer['model'], answer['cost'], answer['dropped'], answer['remarks']), ('sonnet', 0.0123, [], 'No work package given.'))
-        self.assertNotIn('remarks', answer['fields'])
-        self.assertIsInstance(answer['seconds'], int)
-        self.assertEqual(before, {name: self.p.read(name) for name in before})
+    def until(self, session, test, timeout=10):
+        """The session's events once test(events) holds, or when it ends."""
+        end = ds.time.monotonic() + timeout
+        while ds.time.monotonic() < end:
+            events, closed = session.poll(len(session.events), timeout=0.2)
+            if test(session.events) or closed:
+                break
+        return session.events
+
+    def sent(self):
+        with open(self.log) as handle:
+            lines = [json.loads(line) for line in handle]
+        return [m['message']['content'] for m in lines if m.get('type') == 'user'], lines
+
+    def test_a_proposal_is_previewed_by_the_helper_and_written_only_through_the_desk(self):
+        # wf:contract: Claude's p2kit-action blocks become proposals previewed by the helper's own rules; a block that is no JSON or
+        # wf:contract: no write of the desk goes back to Claude as a refusal; nothing is written until the page posts the request.
+        session = self.start()
+        events = self.until(session, lambda ev: sum(e['type'] == 'idle' for e in ev) >= 1)
+        texts = [e['text'] for e in events if e['type'] == 'text']
+        self.assertEqual(texts[0], 'Here it is.')
+        proposals = [e for e in events if e['type'] == 'proposal']
+        self.assertEqual(len(proposals), 1)
+        proposal = proposals[0]
+        self.assertEqual((proposal['route'], proposal['summary']), ('action', 'Add D-001 to the daily log'))
+        self.assertEqual(proposal['request']['project'], self.p.root)
+        self.assertEqual(proposal['request']['kind'], 'log-add')
         self.assertFalse(os.path.exists(os.path.join(self.p.root, '.pm', 'registers', 'daily-log.yaml')))
+        said, lines = self.sent()
+        self.assertTrue(said[0].startswith('Read ' + os.path.join(ds.PLUGIN_ROOT, 'skills', 'pm-log', 'SKILL.md')))
+        self.assertIn('update the Daily Log of today', said[0])
+        self.assertTrue(said[1].startswith('The desk refused these proposals; correct them:'))
+        self.assertIn('not JSON', said[1])
+        self.assertIn('wp-status is not a write the desk makes', said[1])
+        # The page's Yes: the ordinary /action path, then the verdict reaches Claude.
+        result, changed = ds.run_action(self.p.home, proposal['request'])
+        self.assertEqual((result['applied'], changed), (True, 'pm'))
+        self.assertIn('ship on Friday', self.p.read('.pm/registers/daily-log.yaml'))
+        session.verdict(proposal['id'], True)
+        self.until(session, lambda ev: any(e['type'] == 'text' and e['text'].startswith('ok: The desk, on your proposals') for e in ev))
+        self.assertEqual(self.sent()[0][-1], 'The desk, on your proposals:\n- Add D-001 to the daily log: confirmed, and written by the desk.')
+        with self.assertRaisesRegex(ds.SessionError, 'no longer open'):
+            session.verdict(proposal['id'], False)
 
-    def test_each_target_names_its_skill_and_its_fields_with_the_helpers_enums(self):
-        expected = {'issue': ('pm-issue', ['body', 'remarks', 'title']),
-                    'risk': ('pm-risk', ['actions', 'category', 'cause', 'impact', 'probability', 'remarks', 'response', 'title']),
-                    'problem': ('pm-problem', ['priority', 'remarks', 'title', 'type']),
-                    'log': ('pm-log', ['due', 'kind', 'owner', 'remarks', 'text'])}
-        for target, (skill, keys) in expected.items():
-            fake = FakeClaude(claude_answer({'title': 't', 'text': 't'}))
-            self.draft(target, {'notes': 'x'}, fake, model='haiku')
-            schema = json.loads(fake.flag('--json-schema'))
-            self.assertEqual(sorted(schema['properties']), keys, target)
-            self.assertIn(f'p2kit:{skill} skill', fake.calls[0]['prompt'])
-            self.assertEqual(fake.flag('--model'), 'haiku')
-        risk = ds.draft_schema('risk', [])['properties']
-        self.assertEqual(risk['response']['enum'], list(ds.RISK_RESPONSES))
-        self.assertEqual(risk['probability']['enum'], list(ds.LEVELS))
-        self.assertEqual(ds.draft_schema('problem', [])['properties']['type']['enum'], list(ds.PROBLEM_TYPES))
-        log = ds.draft_schema('log', ds.project_people(self.p.root))['properties']
-        self.assertEqual(log['kind']['enum'], list(ds.LOG_KINDS))
-        self.assertIn('Finizio', log['owner']['enum'])
-        self.assertNotIn('owner', ds.draft_schema('log', [])['properties'])
+    def test_after_a_write_the_open_proposals_are_previewed_again(self):
+        # wf:contract: Two entries proposed for one register both preview the next id; once one is written, the other is previewed
+        # wf:contract: again (a proposal event with the same id) so its Yes writes the id after, not a stale preview.
+        session = self.start()
+        self.until(session, lambda ev: any(e['type'] == 'idle' for e in ev))
+        first = next(e for e in session.events if e['type'] == 'proposal')
+        session.reply('```p2kit-action\n{"kind": "log-add", "type": "note", "text": "second"}\n```')
+        second = [e for e in session.events if e['type'] == 'proposal'][-1]
+        self.assertEqual(second['summary'], 'Add D-001 to the daily log')
+        ds.run_action(self.p.home, first['request'])
+        session.verdict(first['id'], True)
+        again = [e for e in session.events if e['type'] == 'proposal'][-1]
+        self.assertEqual((again['id'], again['summary']), (second['id'], 'Add D-002 to the daily log'))
+        result, _ = ds.run_action(self.p.home, again['request'])
+        self.assertEqual(result['done'], ['D-002 written'])
 
-    def test_an_invalid_value_is_dropped_never_passed_on(self):
-        fake = FakeClaude(claude_answer({'title': 'API change\nbefore go-live', 'cause': 'vendor', 'category': 'menace', 'probability': 'HIGH',
-                                         'impact': 'high', 'response': 'pray', 'actions': 'watch the changelog'}))
-        answer = self.draft('risk', {'title': 'api'}, fake)
-        self.assertEqual(answer['fields'], {'title': 'API change before go-live', 'cause': 'vendor', 'impact': 'high', 'actions': 'watch the changelog'})
-        self.assertEqual(answer['dropped'], ['category', 'probability', 'response'])
+    def test_claude_runs_isolated_with_the_desks_token(self):
+        session = self.start()
+        self.until(session, lambda ev: any(e['type'] == 'idle' for e in ev))
+        start = self.sent()[1][0]
+        self.assertEqual(start['token'], 'sk-ant-oat01-abc')
+        self.assertIsNone(start['dirs'])
+        argv = start['argv']
+        flag = lambda name: argv[argv.index(name) + 1]
+        self.assertEqual((flag('--model'), flag('--tools'), flag('--setting-sources')), ('haiku', 'Read,Grep,Glob,AskUserQuestion', 'project,local'))
+        self.assertEqual((flag('--input-format'), flag('--output-format'), flag('--permission-prompt-tool')), ('stream-json', 'stream-json', 'stdio'))
+        self.assertIn('You run no command and you write nothing', flag('--append-system-prompt'))
+        self.assertNotIn('sk-ant-oat01-abc', ' '.join(argv))
 
-    def test_a_log_draft_keeps_an_owner_of_the_project_and_a_due_day_only_on_an_action(self):
-        fake = FakeClaude(claude_answer({'kind': 'action', 'text': 'call the bank', 'owner': 'finizio', 'due': '2026-12-01'}))
-        self.assertEqual(self.draft('log', {'text': 'bank'}, fake)['fields'], {'kind': 'action', 'text': 'call the bank', 'owner': 'Finizio', 'due': '2026-12-01'})
-        fake = FakeClaude(claude_answer({'kind': 'action', 'text': 'call', 'owner': 'Nobody', 'due': 'next week'}))
-        answer = self.draft('log', {'text': 'bank'}, fake)
-        self.assertEqual((answer['fields'], answer['dropped']), ({'kind': 'action', 'text': 'call'}, ['due', 'owner']))
-        fake = FakeClaude(claude_answer({'kind': 'note', 'text': 'noted', 'owner': 'Roberta', 'due': '2026-12-01'}))
-        self.assertEqual(self.draft('log', {'text': 'x'}, fake)['fields'], {'kind': 'note', 'text': 'noted'})
+    def test_questions_reach_the_page_and_only_the_desks_reads_are_allowed(self):
+        session = self.start()
+        self.until(session, lambda ev: any(e['type'] == 'idle' for e in ev))
+        session.say('ASK')
+        events = self.until(session, lambda ev: any(e['type'] == 'question' for e in ev))
+        question = next(e for e in events if e['type'] == 'question')
+        self.assertEqual(question['questions'][0]['question'], 'Red or blue?')
+        session.answer(question['id'], {'Red or blue?': 'Blue'})
+        events = self.until(session, lambda ev: any(e['type'] == 'text' and e['text'].startswith('tool ') for e in ev))
+        answered = json.loads(next(e for e in events if e['type'] == 'text' and e['text'].startswith('tool '))['text'][5:])
+        self.assertEqual((answered['behavior'], answered['updatedInput']['answers']), ('allow', {'Red or blue?': 'Blue'}))
+        with self.assertRaisesRegex(ds.SessionError, 'no longer open'):
+            session.answer(question['id'], {'Red or blue?': 'Red'})
+        for message, behavior in ((f'TOOL Read {self.p.root}/.pm/project.yaml', 'allow'), ('TOOL Read /etc/passwd', 'deny'), ('TOOL Bash ls', 'deny')):
+            count = len([e for e in session.events if e['type'] == 'text'])
+            session.say(message)
+            events = self.until(session, lambda ev: len([e for e in ev if e['type'] == 'text']) > count)
+            self.assertEqual(json.loads([e for e in events if e['type'] == 'text'][-1]['text'][5:])['behavior'], behavior, message)
 
-    def test_errors_are_clear_and_nothing_is_drafted(self):
-        cases = [
-            (FakeClaude(claude_answer({}, is_error=True, result='API Error: overloaded')), 'Claude answered with an error: API Error: overloaded'),
-            (FakeClaude(code=1, stdout='', stderr='Segmentation fault'), 'Claude answered no JSON (exit 1): Segmentation fault'),
-            (FakeClaude(claude_answer(None)), 'Claude returned no fields'),
-            (FakeClaude(claude_answer({'category': 'menace'})), 'Claude returned no usable field'),
-            (FakeClaude(error=FileNotFoundError('no such file')), 'claude did not start: no such file'),
-        ]
-        for fake, message in cases:
-            with self.assertRaises(ds.ActionError) as caught:
-                self.draft('risk', {'title': 'x'}, fake)
-            self.assertEqual(str(caught.exception), message)
+    def test_a_failed_sign_in_ends_the_session_and_asks_for_the_token(self):
+        session = self.start()
+        self.until(session, lambda ev: any(e['type'] == 'idle' for e in ev))
+        session.say('DIE')
+        events = self.until(session, lambda ev: any(e['type'] == 'error' for e in ev))
+        error = next(e for e in events if e['type'] == 'error')
+        self.assertTrue(error['signIn'])
+        self.assertIn('Please run /login', error['text'])
+        self.assertTrue(session.poll(len(events), timeout=1)[1])
 
-    def test_a_failed_sign_in_asks_for_the_claude_token(self):
-        # wf:contract: A draft whose headless Claude cannot sign in answers SignInError, which the page turns into the token field.
-        cases = [FakeClaude(claude_answer({}, is_error=True, result='Failed to authenticate: this login reached its time limit')),
-                 FakeClaude(code=1, stdout='', stderr='Invalid API key · Please run /login')]
-        for fake in cases:
-            with self.assertRaises(ds.SignInError) as caught:
-                self.draft('risk', {'title': 'x'}, fake)
-            self.assertEqual(str(caught.exception), 'Claude could not sign in for the desk: set a Claude token.')
+    def test_closing_the_dialog_ends_claude(self):
+        session = self.start()
+        self.sessions.end(session.id)
+        session.process.wait(timeout=5)
+        self.assertIsNotNone(session.process.returncode)
+        with self.assertRaisesRegex(ds.SessionError, 'has ended'):
+            self.sessions.get(session.id)
+        with self.assertRaisesRegex(ds.ActionError, 'has ended'):
+            ds.run_session(self.p.home, {'op': 'say', 'id': session.id, 'text': 'hi'}, self.sessions, 'haiku')
 
-    def test_the_draft_runs_with_the_desks_token(self):
-        fake = FakeClaude(claude_answer({'title': 't'}))
-        self.draft('risk', {'title': 'x'}, fake, token=lambda: 'sk-ant-oat01-abc')
-        self.assertEqual(fake.calls[0]['token'], 'sk-ant-oat01-abc')
-        self.assertNotIn('sk-ant-oat01-abc', ' '.join(fake.calls[0]['command']))
-        process = unittest.mock.Mock(pid=1, returncode=0)
-        process.communicate.return_value = ('{}', '')
-        with unittest.mock.patch.object(ds.subprocess, 'Popen', return_value=process) as popen:
-            ds.run_claude(['claude', '-p'], self.p.root, 'prompt', 120, 'sk-ant-oat01-abc')
-            self.assertEqual(popen.call_args.kwargs['env'][ds.TOKEN_VARIABLE], 'sk-ant-oat01-abc')
-            ds.run_claude(['claude', '-p'], self.p.root, 'prompt', 120)
-            self.assertIsNone(popen.call_args.kwargs['env'])
+    def test_bad_requests_are_refused_before_claude_starts(self):
+        for request, message in (({'project': self.p.root, 'target': 'report', 'fields': {}}, 'a conversation is on'),
+                                 ({'project': self.p.root, 'target': 'issue', 'fields': {'title': 3}}, 'are texts'),
+                                 ({'project': '/etc', 'target': 'issue', 'fields': {}}, '')):
+            with self.assertRaisesRegex(ds.ActionError, message):
+                ds.start_session(self.p.home, request, self.sessions, 'haiku', claude=self.claude)
+        with unittest.mock.patch.object(ds, 'claude_path', return_value=None), self.assertRaisesRegex(ds.ActionError, 'claude is not on PATH'):
+            ds.start_session(self.p.home, {'project': self.p.root, 'target': 'issue', 'fields': {}}, self.sessions, 'haiku')
+        self.assertFalse(os.path.exists(self.log))
+        session = self.start()
+        with self.assertRaisesRegex(ds.ActionError, 'op is start'):
+            ds.run_session(self.p.home, {'op': 'shout', 'id': session.id}, self.sessions, 'haiku')
 
-    def test_claude_missing_and_bad_requests_are_refused_before_any_run(self):
-        fake = FakeClaude(claude_answer({'title': 't'}))
-        with unittest.mock.patch.object(ds, 'claude_path', return_value=None), self.assertRaises(ds.ActionError) as caught:
-            ds.run_draft(self.p.home, {'project': self.p.root, 'target': 'issue', 'fields': {}}, run=fake)
-        self.assertEqual(str(caught.exception), 'claude is not on PATH: the desk helper cannot draft')
-        for request in ({'project': self.p.root, 'target': 'report', 'fields': {}}, {'project': self.p.root, 'target': 'issue', 'fields': {'title': 3}},
-                        {'project': '/etc', 'target': 'issue', 'fields': {}}):
-            with self.assertRaises(ds.ActionError):
-                ds.run_draft(self.p.home, request, run=fake, claude='/bin/claude')
-        self.assertEqual(fake.calls, [])
+    def test_the_first_message_names_the_skill_and_what_was_typed(self):
+        entry = ds.session_prompt(self.p.home, 'log', {'kind': 'action', 'text': 'call the bank', 'owner': 'Finizio', 'due': ''}, '2026-12-01')
+        self.assertIn('draft the entry of the Daily Log they describe', entry)
+        self.assertIn('"kind": "action"', entry)
+        self.assertNotIn('"due"', entry)
+        update = ds.session_prompt(self.p.home, 'log', {'kind': 'update', 'text': ''}, '2026-12-01')
+        self.assertIn('update the Daily Log of today', update)
+        self.assertNotIn('as typed', update)
+        issue = ds.session_prompt(self.p.home, 'issue', {'title': 'csv', 'wp': 'WP-01'}, '2026-12-01')
+        self.assertIn(os.path.join('skills', 'pm-issue', 'SKILL.md'), issue)
+        self.assertIn('.pm/work-packages/WP-01.md', issue)
+        self.assertIn(os.path.join(self.p.home, '.claude', 'p2kit', 'desk.json'), issue)
 
-    def test_a_run_past_the_timeout_is_killed(self):
-        process = unittest.mock.Mock(pid=4242)
-        process.communicate.side_effect = [ds.subprocess.TimeoutExpired('claude', 120), ('', '')]
-        with unittest.mock.patch.object(ds.subprocess, 'Popen', return_value=process) as popen, unittest.mock.patch.object(ds.os, 'killpg') as killpg:
-            with self.assertRaises(ds.ActionError) as caught:
-                ds.run_claude(['claude', '-p'], self.p.root, 'prompt', 120)
-        self.assertEqual(str(caught.exception), 'Claude did not answer in 120 s: nothing drafted')
-        self.assertTrue(popen.call_args.kwargs['start_new_session'])
-        self.assertEqual(popen.call_args.kwargs['cwd'], self.p.root)
-        killpg.assert_called_once_with(4242, ds.signal.SIGKILL)
+    def test_a_timesheet_proposal_is_the_helpers_draft_of_the_day(self):
+        draft = {'lines': [{'ref': '#7', 'wp': None, 'kind': 'dev', 'minutes': 50}], 'hash': 'a' * 64, 'existing': [], 'file': '.pm/timesheets/dgpaci/2026-12.yaml'}
+        with unittest.mock.patch.object(ds, 'run_timesheet', return_value=(draft, '')) as run:
+            proposal = ds.propose_action(self.p.home, self.p.root, self.p.home, {'kind': 'timesheet', 'date': '2026-12-01'})
+        self.assertEqual(run.call_args[0][1], {'op': 'show', 'project': self.p.root, 'date': '2026-12-01'})
+        self.assertEqual((proposal['route'], proposal['summary']), ('timesheet', 'Write the time of 2026-12-01 to the timesheet'))
+        self.assertEqual(proposal['request'], {'op': 'write', 'project': self.p.root, 'date': '2026-12-01', 'hash': 'a' * 64, 'replace': False})
+        with unittest.mock.patch.object(ds, 'run_timesheet', return_value=(dict(draft, lines=[]), '')), self.assertRaisesRegex(ds.ProposalRefused, 'no time on this project'):
+            ds.propose_action(self.p.home, self.p.root, self.p.home, {'kind': 'timesheet', 'date': '2026-12-01'})
+        with self.assertRaisesRegex(ds.ProposalRefused, 'yyyy-mm-dd'):
+            ds.propose_action(self.p.home, self.p.root, self.p.home, {'kind': 'timesheet', 'date': 'today'})
+        # A proposal never carries its own confirm: the hash is the helper's preview's.
+        proposal = ds.propose_action(self.p.home, self.p.root, self.p.home, {'kind': 'problem-add', 'title': 'server down', 'type': 'problem', 'priority': 'high', 'confirm': 'x'})
+        self.assertNotEqual(proposal['request']['confirm'], 'x')
 
     def test_the_model_comes_from_the_flag_else_the_environment_else_sonnet(self):
         for flag, env, expected in ((None, None, 'sonnet'), (None, 'haiku', 'haiku'), ('opus', 'haiku', 'opus')):
@@ -1166,23 +1223,23 @@ class Server(unittest.TestCase):
         self.assertEqual(json.loads(body)['opened'], doc)
         self.assertEqual(run.call_args[0][0][1], doc)
 
-    def test_a_draft_needs_the_token_and_runs_outside_the_action_lock(self):
-        draft = {'project': self.p.root, 'target': 'problem', 'fields': {'title': 'server down'}}
-        self.assertEqual(self.request('POST', '/draft', draft, **{ds.TOKEN_HEADER: 'x'})[0], 403)
-        self.assertEqual(self.request('POST', '/draft', draft, Origin='https://evil.example')[0], 403)
+    def test_a_conversation_needs_the_token_and_runs_outside_the_action_lock(self):
+        start = {'op': 'start', 'project': self.p.root, 'target': 'problem', 'fields': {'title': 'server down'}}
+        self.assertEqual(self.request('POST', '/session', start, **{ds.TOKEN_HEADER: 'x'})[0], 403)
+        self.assertEqual(self.request('POST', '/session', start, Origin='https://evil.example')[0], 403)
+        self.assertEqual(self.request('POST', '/draft', start)[0], 404)
         seen = []
 
-        def fake(home, request, model):
-            seen.append(self.server.lock.locked())
-            return {'fields': {'title': 'Test server down'}, 'dropped': [], 'model': model, 'seconds': 1, 'cost': 0.01}
-        with unittest.mock.patch.object(ds, 'run_draft', side_effect=fake):
-            status, body = self.request('POST', '/draft', draft)
-        self.assertEqual(status, 200)
-        self.assertEqual(json.loads(body)['fields'], {'title': 'Test server down'})
-        self.assertEqual(seen, [False])
-        with unittest.mock.patch.object(ds, 'run_draft', side_effect=ds.ActionError('claude is not on PATH: the desk helper cannot draft')):
-            status, body = self.request('POST', '/draft', draft)
-        self.assertEqual((status, json.loads(body)['error']), (409, 'claude is not on PATH: the desk helper cannot draft'))
+        def fake(home, request, sessions, model, logs):
+            seen.append((self.server.lock.locked(), sessions is self.server.sessions))
+            return {'id': 'abc', 'model': model}
+        with unittest.mock.patch.object(ds, 'run_session', side_effect=fake):
+            status, body = self.request('POST', '/session', start)
+        self.assertEqual((status, json.loads(body)['id']), (200, 'abc'))
+        self.assertEqual(seen, [(False, True)])
+        with unittest.mock.patch.object(ds, 'run_session', side_effect=ds.ActionError('claude is not on PATH: the desk helper cannot talk to Claude')):
+            status, body = self.request('POST', '/session', start)
+        self.assertEqual((status, json.loads(body)['error']), (409, 'claude is not on PATH: the desk helper cannot talk to Claude'))
 
     def doc(self, path, **headers):
         return self.request('GET', '/doc?path=' + ds.urllib.parse.quote(path), **headers)

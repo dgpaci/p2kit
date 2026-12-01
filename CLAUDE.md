@@ -105,3 +105,7 @@ allowed.
 - The browser page tidies its `tableOf` tables after each draw (`hooks/board.ts:tidyTables`): short columns stay on one line and
   tables sharing a header line up. Code that redraws part of the page outside `draw()` calls `tidyTables` on what it filled once it
   is in the document (the Daily Log filters do). Tables built by hand (Activity, Team) line up through `table.rows` and fixed widths.
+- The desk's conversations with Claude (`server/desk_session.py`, issue #104) run `claude -p` over stream-json with
+  `--permission-prompt-tool stdio`: without the SDK's `initialize` control request first, AskUserQuestion is not offered to Claude.
+  They pass `--setting-sources project,local` and drop `CLAUDE_CODE_PLUGIN_DIRS`, and name the skill file to read instead of
+  `--plugin-dir`: loading the plugin would start the p2kit mod (and a nested desk helper) inside the headless Claude.
