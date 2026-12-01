@@ -336,7 +336,7 @@ let current = null
 const skillLink = (p, skill, args) => p.linkBase + encodeURIComponent('[p2kit] Use the p2kit:' + skill + ' skill with: ' + args)
 // The id of the conversation with Claude the open dialog holds (issue #104); closing or replacing the dialog ends it.
 let talking = null
-const endTalk = () => { if (talking) post({ op: 'close', id: talking }, '/session').catch(() => {}); talking = null }
+const endTalk = () => { const id = talking; talking = null; return id ? post({ op: 'close', id }, '/session').catch(() => {}) : Promise.resolve() }
 async function post(body, path = '/action') {
   const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-P2kit-Token': server.token }, body: JSON.stringify(body) })
   const answer = await res.json().catch(() => ({ error: 'HTTP ' + res.status }))
@@ -496,9 +496,11 @@ async function redrawFresh(orReload) {
     return false
   }
   // A new version of the desk's code needs the page loaded again; a helper started again serves the same desk with a new
-  // token, which the page takes even when nothing else changed.
+  // token, which the page takes even when nothing else changed. An open dialog — a conversation with Claude, proposals still
+  // to answer — holds the reload until it closes: several sessions running different p2kit versions all write the desk.
   if (desk.isNewCode) {
-    location.reload()
+    if (dialogOpen) reloadOnClose = true
+    else location.reload()
     return false
   }
   if (desk.server) Object.assign(server, desk.server)
@@ -507,11 +509,14 @@ async function redrawFresh(orReload) {
   draw()
   return true
 }
+let reloadOnClose = false
 function closeDialog() {
   const open = document.getElementById('dialog')
   if (open) open.remove()
   dialogOpen = false
-  endTalk()
+  const ending = endTalk()
+  // The conversation is closed before the page goes, so its claude -p does not wait for the idle timeout.
+  if (reloadOnClose) return void ending.then(() => location.reload())
   draw()
 }
 function openDialog(title, ...content) {
