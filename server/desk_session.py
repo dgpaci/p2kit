@@ -141,8 +141,9 @@ class Session:
         self.allow(question, dict(found, answers=answers))
 
     def verdict(self, proposal, ok, note=''):
-        """The user's Yes (written by the desk) or No on a proposal; the verdicts reach Claude once none is pending. After a
-        write the proposals still open are previewed again: two entries of one register would otherwise share an id."""
+        """The user's Yes (written by the desk) or No on a proposal; the verdicts reach Claude once none is pending. After
+        either the proposals still open are previewed again: entries of one register are numbered after the open ones before
+        them, so a write or a refusal moves their ids."""
         found = self.pending.pop(proposal, None)
         if found is None:
             raise SessionError('that proposal is no longer open')
@@ -150,21 +151,22 @@ class Session:
         line = f'- {found[0]}: ' + ('confirmed, and written by the desk.' if ok else 'rejected by the user' + (f': {note.strip()}' if isinstance(note, str) and note.strip() else '.'))
         self.verdicts.append(line)
         self.emit({'type': 'verdict', 'proposal': proposal, 'ok': bool(ok)})
-        if ok:
-            self.repreview()
+        self.repreview()
         self.flush()
 
     def repreview(self):
         """Each open proposal previewed again on the files as they are now; one the rules now refuse is dropped and told to Claude."""
+        earlier = []
         for key, (summary, action) in list(self.pending.items()):
             try:
-                proposal = self.propose(action)
+                proposal = self.propose(action, list(earlier))
             except ProposalRefused as error:
                 del self.pending[key]
                 self.verdicts.append(f'- {summary}: dropped, the desk now refuses it: {error}')
                 self.emit({'type': 'verdict', 'proposal': key, 'ok': False})
                 continue
             self.pending[key] = (proposal.get('summary') or action.get('kind'), action)
+            earlier.append(action)
             self.emit(dict({'type': 'proposal', 'id': key, 'action': action}, **proposal))
 
     def flush(self):
@@ -252,7 +254,7 @@ class Session:
                 action = json.loads(body)
                 if not isinstance(action, dict):
                     raise ProposalRefused('a proposal is one JSON object')
-                proposal = self.propose(action)
+                proposal = self.propose(action, [a for _, a in self.pending.values()])
             except ValueError:
                 self.refusals.append('- a p2kit-action block that is not JSON: ' + body[:200])
                 continue

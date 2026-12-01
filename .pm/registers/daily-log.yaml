@@ -14,3 +14,5 @@ entries:
   - { id: D-013, date: 2026-11-27, kind: decision, source: manual, text: 'desk buttons use the + form: + issue, + risk, + problem, + log, + iteration, + report, + document, + work package', ref: '#94' }
   - { id: D-014, date: 2026-11-27, kind: decision, source: manual, text: 'Draft with Claude: default model sonnet, no spend cap per click', ref: '#95' }
   - { id: D-015, date: 2026-11-27, kind: action, source: manual, text: 'resume from #78, the objectives review', owner: Davide Paci, status: open, ref: '#78' }
+  - { id: D-016, date: 2026-12-01, kind: event, source: manual, text: 'issue closed: Desk: the + dialogs as a live Claude session — Claude proposes, the user says yes or no (#104)' }
+  - { id: D-017, date: 2026-12-01, kind: event, source: manual, text: 'issue closed: Desk: + log offers "update log" as default kind, which runs pm-log on the day (#103)' }

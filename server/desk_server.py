@@ -1040,13 +1040,11 @@ def person_of(root, name):
     return found
 
 
-def plan_register_add(root, request, day=None):
-    """The preview of a new entry of the Daily Log, the Problems or the Risk Register: the file (created when missing) and the
-    lines it gains, the entry's id being the next after the highest."""
+def register_entry(root, request, text, day):
+    """A new entry of a register on its text (None for a missing file): (preview, the new text), the entry's id being the next
+    after the highest."""
     kind = request.get('kind')
-    day = day or time.strftime('%Y-%m-%d')
     path = os.path.join(root, '.pm', 'registers', REGISTER_ADD[kind])
-    text = read_text(path) if os.path.exists(path) else None
     if kind == 'log-add':
         new_text, entry_id, changes = add_log_entry(text, day, request.get('type'), request.get('text'), person_of(root, request.get('owner')), request.get('due'))
         summary = f'Add {entry_id} to the daily log'
@@ -1061,6 +1059,15 @@ def plan_register_add(root, request, day=None):
         'kind': kind, 'project': root, 'summary': summary, 'id': entry_id,
         'file': os.path.relpath(path, root), 'fileHash': file_hash(text or ''), 'changes': changes,
     }
+    return preview, new_text
+
+
+def plan_register_add(root, request, day=None):
+    """The preview of a new entry of the Daily Log, the Problems or the Risk Register: the file (created when missing) and the
+    lines it gains."""
+    path = os.path.join(root, '.pm', 'registers', REGISTER_ADD[request.get('kind')])
+    text = read_text(path) if os.path.exists(path) else None
+    preview, new_text = register_entry(root, request, text, day or time.strftime('%Y-%m-%d'))
 
     def write():
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -1833,9 +1840,27 @@ def session_prompt(home, target, fields, day):
     return prompt + ('\n\nThe dialog, as typed (JSON):\n' + json.dumps(typed, ensure_ascii=False, indent=2) if typed else '')
 
 
-def propose_action(home, project, logs, action):
-    """A proposal of a session, previewed by the helper's own rules: {summary, route, request, preview or timesheet}. The page
-    writes it on Yes by posting `request` (with `confirm` for an action) to /action or /timesheet, the ordinary paths."""
+def queued_entry(home, request, earlier):
+    """A register entry previewed after the open proposals of its register before it, as if they were written: their ids come
+    first. Its hash never matches the file as it is, so it can be written only once those have their answer."""
+    root = project_root(home, request['project'])
+    path = os.path.join(root, '.pm', 'registers', REGISTER_ADD[request['kind']])
+    text = read_text(path) if os.path.exists(path) else None
+    day = time.strftime('%Y-%m-%d')
+    for before in earlier:
+        try:
+            text = register_entry(root, before, text, day)[1]
+        except ActionError:
+            continue
+    preview = register_entry(root, request, text, day)[0]
+    return {'preview': preview, 'hash': preview_hash(preview)}
+
+
+def propose_action(home, project, logs, action, earlier=()):
+    """A proposal of a session, previewed by the helper's own rules: {summary, route, request, preview or timesheet, queued}.
+    The page writes it on Yes by posting `request` (with `confirm` for an action) to /action or /timesheet, the ordinary paths.
+    `earlier` are the actions of the proposals still open before it: an entry of a register they add to too is numbered after
+    theirs and `queued`, to be answered after them."""
     kind = action.get('kind')
     try:
         if kind == 'timesheet':
@@ -1852,7 +1877,11 @@ def propose_action(home, project, logs, action):
         request = {key: value for key, value in action.items() if key not in ('project', 'confirm')}
         request['project'] = project
         answer, _ = run_action(home, request)
-        return {'summary': answer['preview']['summary'], 'route': 'action', 'request': dict(request, confirm=answer['hash']), 'preview': answer['preview']}
+        ahead = [dict(a, project=project) for a in earlier if a.get('kind') == kind] if kind in REGISTER_ADD else []
+        if ahead:
+            answer = queued_entry(home, request, ahead)
+        return {'summary': answer['preview']['summary'], 'route': 'action', 'request': dict(request, confirm=answer['hash']),
+                'preview': answer['preview'], 'queued': bool(ahead)}
     except ActionError as error:
         raise ProposalRefused(str(error)) from None
 
@@ -1875,7 +1904,7 @@ def start_session(home, request, sessions, model, logs=None, claude=None, token=
     prompt = session_prompt(home, target, fields, day or time.strftime('%Y-%m-%d'))
     try:
         session = sessions.add(lambda: Session(session_command(claude, model, SESSION_RULES), root, session_env(token()), prompt,
-                                               lambda action: propose_action(home, project, logs or home, action),
+                                               lambda action, earlier=(): propose_action(home, project, logs or home, action, earlier),
                                                lambda path: inside(path, folders), spawn=spawn))
     except OSError as error:
         raise ActionError(f'claude did not start: {error}') from None
