@@ -645,7 +645,9 @@ entries:
   issue opened for it — both written by `/pm-log` after the user's OK.
 - The forge events of a day are the snapshot's `forgeIssues` / `forgePulls` with that `createdAt`
   and `flow.closedIssues` / `flow.mergedPulls` with that `closedAt`, UTC days; an item opened and
-  closed on the same day shows only as closed. The **last log** is the latest `date`.
+  closed on the same day shows only as closed. A day holds at most one forge entry per (event,
+  ref) pair: the same `ref` may appear as `issue opened` and `issue closed` on one day. The
+  **last log** is the latest `date`.
 - Errors: a parse failure is one error `daily-log.yaml: <reason>` and the list stays empty.
 - The desk: one red line per overdue action in Needs attention (`<id> <text> · <owner> · due
   <due>`), and a Daily log section closing the Registers tab, headed by the open actions: a block per day, newest

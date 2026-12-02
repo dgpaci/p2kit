@@ -24,9 +24,11 @@ user's timesheet only after its own OK, and commits nothing.
    - `pull request merged` — `flow.mergedPulls` with `closedAt` equal to the day.
 
    Each is one entry `kind: event, source: forge, text: '<event>: <title>', ref: '#<n>'`, the ref
-   `'<repo>#<n>'` when the item carries `repo` (a cross-repo project). Leave
-   out a `ref` already logged as a forge event on the same day, so running the skill twice adds
-   nothing twice. The snapshot's days are UTC days, and an item opened and closed on the same day
+   `'<repo>#<n>'` when the item carries `repo` (a cross-repo project). Leave out an event whose
+   pair (event, ref) is already logged on the same day — a forge entry with that `ref` whose text
+   starts with the same `<event>:` — so running the skill twice adds nothing twice, while an
+   issue logged as opened earlier in the day still gets its `issue closed` (and a pull request
+   its `pull request merged`). The snapshot's days are UTC days, and an item opened and closed on the same day
    is only in the closed lists: say so when it matters, never guess the missing event. `flow: null`
    → no forge events.
 3. **The user's input**, when given: a text in the message, or a file path (a meeting transcript,
