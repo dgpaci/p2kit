@@ -485,6 +485,18 @@ async function commitDialog(p) {
 }
 // The running time ticks in place: a redraw would drop what the user is doing on the page.
 setInterval(() => document.querySelectorAll('.clock-time').forEach(n => { n.textContent = '⏱ ' + elapsed(n.dataset.start) }), 15 * 1000)
+// The desk presence (issue #119): while a project's board is in sight, focused and used, the page tells the helper about every
+// minute, and the helper records that time on the project, below the clock and any declared time. A tab left in the background,
+// or a page nobody touched for a few minutes, records nothing.
+const PRESENCE_MS = 60 * 1000
+const IDLE_MS = 5 * 60 * 1000
+let lastInput = Date.now()
+for (const type of ['pointerdown', 'pointermove', 'keydown', 'wheel', 'scroll']) addEventListener(type, () => { lastInput = Date.now() }, { capture: true, passive: true })
+const isPresent = () => document.visibilityState === 'visible' && document.hasFocus() && Date.now() - lastInput < IDLE_MS
+setInterval(() => {
+  if (!server || !current || !isPresent()) return
+  fetch('/presence', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-P2kit-Token': server.token }, body: JSON.stringify({ project: current.path }) }).catch(() => {})
+}, PRESENCE_MS)
 const timeFact = p => p.time ? el('span', { title: Object.entries(p.time.byKind).map(([k, h]) => k + ' ' + h + 'h').join(' · ') + ' — ' + p.time.people.join(', '), textContent: 'time ' + p.time.hours + 'h' }) : null
 const todayFact = p => today[p.path] ? el('span', { title: 'logged today, not yet in the timesheet', textContent: 'today ' + minutesText(today[p.path]) }) : null
 const snapshotTime = () => fetch('/desk.json', { cache: 'no-store' }).then(r => r.json()).then(s => s.refreshedAt).catch(() => '')

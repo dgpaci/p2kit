@@ -106,7 +106,7 @@ def draft(root, home, day, login=None, forge=None):
     totals = timelog.project_totals(intervals, seconds, root, remote)
     lines = []
     for (ref, kind), spent in sorted(totals.items(), key=lambda item: (item[0][0] is None, item[0][0] or '', item[0][1])):
-        minutes = round(spent / 60)
+        minutes = timelog.line_minutes(spent)
         if not minutes:
             continue
         number = int(ref.split('#')[1]) if ref else None

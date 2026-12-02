@@ -87,7 +87,9 @@ an owner with *Assign to…*, which offers every person of `roles` and `team.peo
 risks* in *Needs attention* until its response is adequate, then is only counted until you confirm the closure).
 
 **The project head** (browser page with the helper) carries the day's routine: *⏱ Start clock* records
-your own time on the project, an issue or a meeting; *Close the day…* shows the day's lines and
+your own time on the project, an issue or a meeting, while the time you spend reading and using a project's
+board is recorded on its own as desk presence (never with the tab in the background, never over the clock,
+and not under 5 minutes a day); *Close the day…* shows the day's lines and
 writes them to your timesheet (on Forgejo, *Send to Forgejo* adds them to the issues' tracked times);
 *Commit .pm/…* shows the branch, the files and the diff and commits `.pm/` alone, with *Push* as a
 second confirm. A day you forgot to log shows up in *Needs attention* under *Days not logged* (the

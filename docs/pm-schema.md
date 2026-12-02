@@ -707,8 +707,9 @@ entries:
 
 The raw time is **local**, never in `.pm/`: one file per local day, `~/.claude/timelog/<yyyy-mm-dd>.jsonl`,
 one interval per line, appended by any tool that records time. It is a contract shared between tools:
-p2kit's desk clock writes the PM's own time, `/pm-log` the time the PM records after the fact,
-forge-desk the developer's sessions, and `/pm-log` reads all of it.
+p2kit's desk clock writes the PM's own time, the desk page the time it sees the PM on a project's
+board, `/pm-log` the time the PM records after the fact, forge-desk the developer's sessions, and
+`/pm-log` reads all of it.
 
 ```json
 {"start": "2026-11-26T09:12:00+01:00", "end": "2026-11-26T10:40:00+01:00", "remote": "github.com/dgpaci/p2kit", "ref": "#85", "kind": "dev", "source": "forge-desk"}
@@ -721,8 +722,8 @@ forge-desk the developer's sessions, and `/pm-log` reads all of it.
   repo with no origin, which the desk clock identifies by `project` (its folder) instead.
 - `ref` — the issue or pull request worked on (`#85`, `PR #12`), `null` for time on the project.
 - `kind` — `dev` (a development session), `desk` (the PM on the desk), `meeting`.
-- `source` — the tool that wrote it (`p2kit-desk` the desk clock, `p2kit-manual` an entry recorded after
-  the fact, `forge-desk`). Other fields are ignored.
+- `source` — the tool that wrote it (`p2kit-desk` the desk clock, `p2kit-presence` the desk presence,
+  `p2kit-manual` an entry recorded after the fact, `forge-desk`). Other fields are ignored.
 
 An interval belongs to a project when its `remote` is the project's origin, or with no `remote`
 when its `project` is the project's folder. A line that does not read (bad JSON, `end` before
@@ -734,12 +735,28 @@ a project, one of its open issues, or a meeting (`kind: desk` or `meeting`). One
 time: *Switch…* closes the running interval and starts the next, *Stop* closes it; an interval
 under a minute is dropped. The running clock is `~/.claude/p2kit/clock.json`
 (`{ start, project, remote, ref, kind }`); the desk shows it with its elapsed time on every page, and
-in the overview row of each project the minutes logged *today* and not yet in a timesheet. Starting,
+in the overview row of each project the minutes logged *today* and not yet in a timesheet (resolved as
+a timesheet counts them, presence included, not rounded). Starting,
 switching and stopping write no project file and need no preview: they are the PM's own record,
 corrected at `/pm-log`. The clock is a file, so it keeps running across a restart of the desk or of
 the helper; a helper started with `--home` on a desk of its own (the dev desk) takes
 `--timelog-home <real home>`, or its clock and time log stay in that other home, out of sight of
 every session and of `/pm-log`.
+
+**The desk presence** (issue #119). The time spent on the desk itself — reading a board, triage — is
+recorded without a clock. While a project's page (any route under its path) is visible, has the
+focus and saw a pointer, key, wheel or scroll in the last 5 minutes, the browser page sends `POST
+/presence { project }` to the helper about every minute. The helper keeps the open interval in
+`~/.claude/p2kit/presence.json` (`{ start, last, project, remote }`) and extends it while the pings
+come from the same project at most 3 minutes apart; a longer silence, or a ping from another
+project, appends it to the time log ending at its last ping, with `kind: desk`, `ref: null`,
+`source: p2kit-presence`, cut at midnight, an interval under a minute dropped. Until then the open
+interval is read as if it were in the log, so the desk's *today* and `/pm-log` see it at once. The
+presence complements the clock, never replaces it: it ranks below every other source, so it only
+fills time nothing else covers, and the clock stays for meetings and work off the desk. A project's
+presence under 5 minutes in a day, once resolved, is dropped: a glance at another project's board
+does not count. A tab in the background, a window without focus, or the page opened from disk
+records nothing.
 
 **Time recorded after the fact.** Time the clock missed is recorded through `/pm-log`, after the
 user's OK, by `server/timesheet.py add --project <root> --date <day> --from <hh:mm> (--to <hh:mm> |
@@ -763,7 +780,9 @@ entries:
 ```
 
 - One line per issue and kind of the day; time on the project has no `ref`. `minutes` is a positive
-  whole number; a line without it is the error `timesheets/<login>/<file>: <date> <ref> minutes is not
+  whole number: `/pm-log` rounds each line up to a quarter of an hour, 15 at least (a line under half a
+  minute is left out), while the time log stays raw — so the timesheet and the Forgejo tracked times
+  are multiples of 15; a line without it is the error `timesheets/<login>/<file>: <date> <ref> minutes is not
   a positive number` and is left out.
 - `wp` — the work package of the issue: the one whose `issue:` is it, else the one whose `milestone:`
   is the issue's milestone on the forge; absent when none.
@@ -774,8 +793,8 @@ entries:
   written only with `--replace` and never once sent; `push` sends to Forgejo the lines not yet sent.
   The time log is read across every project. The PM's own time counts once: where its intervals
   overlap, the time goes to declared time first (a `p2kit-manual` entry, then the desk clock
-  `p2kit-desk`, then any other source), then to the interval on an issue before one on the project,
-  then to the latest started, and the draft lists the overlaps. A Claude turn (`source: forge-desk`)
+  `p2kit-desk`, then any other source, the desk presence `p2kit-presence` last), then to the interval
+  on an issue before one on the project, then to the latest started, and the draft lists the overlaps. A Claude turn (`source: forge-desk`)
   is never cut: parallel sessions are parallel work, so each counts in full on its project and issue,
   beside the PM's time and beside each other. A day's total can then exceed its elapsed hours, *Effort*
   includes those hours, and `push` sends them like any other issue line. A day is not written while the desk clock runs on the project and
@@ -947,7 +966,7 @@ to the day hides *Write*. Time the clock missed is recorded with `/pm-log`. Noth
 **Days not logged** (issue #111). `GET /catchup` answers, per registered project with a `.pm/`, `{ login, days: [{ date,
 minutes, events }] }`, newest first (`server/catchup.py`): the past days, from the first day the Daily Log or the PM's
 timesheet holds and at most 14 days back, never today, that have time in the local time log on the project with no line of
-that day in `.pm/timesheets/<login>/` (`minutes`, resolved as `show` resolves it), or forge events of the snapshot the Daily
+that day in `.pm/timesheets/<login>/` (`minutes`, resolved and rounded per line as `show` does it), or forge events of the snapshot the Daily
 Log does not hold (`events: [{ event, ref, title }]`, the rule of ### Daily Log). The login is the forge's own user (on a
 cross-repo project, of its first repo), asked once per project. The page shows them as a fourth box of Needs attention;
 *Catch up…* on a day previews `{ kind: 'log-events', project, date }` on `/action` and the day's time with `op: 'show'` on

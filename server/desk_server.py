@@ -13,7 +13,8 @@ POST /commit {op, project} commits the project's .pm/ changes alone: `show` prev
 them under the preview's hash, `push` pushes the branch on its own confirm. It never touches a file outside .pm/.
 GET /catchup answers the past days of each project whose time or forge events were never logged (server/catchup.py).
 GET /clock answers the desk clock and today's logged minutes per project; POST /clock starts, switches or stops it
-(server/timelog.py): the PM's own time, written to the local time log, never to a project. --timelog-home keeps the
+(server/timelog.py): the PM's own time, written to the local time log, never to a project. POST /presence {project}, sent by
+the page about every minute while it is seen and used on a project's board, records that time as desk presence (issue #119). --timelog-home keeps the
 clock and the time log in the real home when --home is a desk of its own (the dev desk).
 POST /session {op, ...} holds a live conversation with Claude for a + dialog (server/desk_session.py): a headless `claude -p`
 in the project's folder following the target's skill, which proposes writes and never makes them; the page writes a proposal
@@ -1773,6 +1774,7 @@ def clock_state(home, remotes=None, logs=None):
     """
     remotes = project_remotes(home) if remotes is None else remotes
     logs = logs or home
+    timelog.close_stale_presence(logs)
     return {'clock': timelog.read_clock(logs), 'today': timelog.minutes_by_project(logs, timelog.now().date().isoformat(), remotes)}
 
 
@@ -1792,6 +1794,14 @@ def run_clock(home, request, logs=None):
     except timelog.TimelogError as error:
         raise ActionError(str(error)) from None
     return clock_state(home, logs=logs)
+
+
+def run_presence(home, request, logs=None):
+    """`{project}`: the page saw the PM on that project's board in the last minute (issue #119); extends its presence."""
+    if not isinstance(request, dict):
+        raise ActionError('not a presence request')
+    timelog.record_presence(logs or home, project_root(home, request.get('project')))
+    return {'ok': True}
 
 
 # ---------------------------------------------------------------- close the day
@@ -2241,7 +2251,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.refuse(403, 'token')
         if (self.headers.get('Content-Type') or '').split(';')[0].strip() != 'application/json':
             return self.refuse(415, 'json only')
-        if self.path not in ('/action', '/open', '/clock', '/session', '/timesheet', '/commit', '/claude-token'):
+        if self.path not in ('/action', '/open', '/clock', '/presence', '/session', '/timesheet', '/commit', '/claude-token'):
             return self.refuse(404, 'not found')
         length = int(self.headers.get('Content-Length') or 0)
         if length <= 0 or length > MAX_BODY:
@@ -2253,6 +2263,9 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == '/clock':
                 with self.server.lock:
                     return self.answer(200, run_clock(self.server.home, request, self.server.logs))
+            if self.path == '/presence':
+                with self.server.lock:
+                    return self.answer(200, run_presence(self.server.home, request, self.server.logs))
             # A conversation writes nothing and its poll waits: outside the lock, so the desk's actions go on meanwhile.
             if self.path == '/session':
                 return self.answer(200, run_session(self.server.home, request, self.server.sessions, self.server.draft_model, self.server.logs))
