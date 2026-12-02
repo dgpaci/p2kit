@@ -3,14 +3,15 @@ title: Stage 2 Plan — Delivery
 product: stage-plan
 version: 0.1
 status: approved
-updated: 2026-11-17
+updated: 2026-12-02
 ---
 
 # Stage 2 Plan — Delivery
 
 ## Objective
 Deliver p2kit continuously, one work package at a time, starting from what real use on anaci
-shows is missing. Ends 2026-12-31 (Board decision 2026-12-01; until then a continuous stage).
+shows is missing. Ended 2026-12-02 (Board decision 2026-12-02; planned to end 2026-12-31 by the
+Board decision of 2026-12-01, until then a continuous stage).
 
 ## Products
 | Product | Quality criteria | Reviewer |
@@ -28,7 +29,7 @@ shows is missing. Ends 2026-12-31 (Board decision 2026-12-01; until then a conti
 | WP-05 | Enhancing (milestone, #39–#46) | Davide Paci | 2026-12-31 |
 
 ## Schedule
-Starts at authorization, ends 2026-12-31. Commitment about 3 h a week (WP-05 estimated 13 h). Paced by timeboxed iterations; the iteration length is set
+Starts at authorization, ended 2026-12-02 (planned 2026-12-31). Commitment about 3 h a week (WP-05 estimated 13 h). Paced by timeboxed iterations; the iteration length is set
 at the first `/pm-iterate`.
 
 ## Stage tolerances

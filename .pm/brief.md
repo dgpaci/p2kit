@@ -1,9 +1,9 @@
 ---
 title: Project Brief
 product: brief
-version: 0.3
+version: 0.4
 status: approved
-updated: 2026-11-23
+updated: 2026-12-02
 ---
 
 # Project Brief — p2kit
@@ -52,6 +52,11 @@ Ticked only after the Board states in chat that the objective is met.
   a real project and ends in a document the Board decides on. *Done when:* the review document
   records, per objective, the evidence, the proposed verdict and the Board's decision, and the
   brief's checklist is ticked from it. Met 2026-12-02, Davide Paci (reviews/2026-12-02.md).
+- [ ] **O-8** Hosted desk — the desk runs as a hosted, multi-user application (kajenn-p2kit) on a
+  shared database, each user acting under their own project role and forge token, with `.pm/`
+  always reachable again by export. *Done when:* a PM and a developer work on p2kit and anaci on
+  the hosted desk at the same time, and either project can be exported back to `.pm/` and keep
+  working in the plugin. Served by WP-06.
 
 ## Desired outcome
 A project manager runs a project from the desk without falling back to the forge's web UI or to
@@ -60,7 +65,8 @@ notes kept elsewhere: the board shows where things stand and what is missing, an
 
 ## Scope
 - **In:** the skills, the project desk (pane and browser page) with its actions and drag & drop,
-  the `.pm/` schema and its documentation, the forge integration (GitHub and Forgejo).
+  the `.pm/` schema and its documentation, the forge integration (GitHub and Forgejo), the hosted
+  desk kajenn-p2kit (`dgpaci/p2kit-web`) and the way back from it to `.pm/`.
 - **Out:** an issue tracker of p2kit's own — issues, assignees and milestones live on the forge,
   and the desk acts on them there; text copied from the official PRINCE2 manual.
 
@@ -104,7 +110,8 @@ objective is accepted when its *done when* holds on a real project.
 Built in-house, in this repository, as Claude Code skills and a mod, with the phased workflow
 (`.phased/`). Agile profile: one continuous delivery stage, work packages grouping the forge
 issues of `dgpaci/p2kit` in milestones, each naming the objectives it serves; timeboxed
-iterations with `/pm-iterate`, retrospectives with `/pm-retro`.
+iterations with `/pm-iterate`, retrospectives with `/pm-retro`. The hosted desk is built in
+`dgpaci/p2kit-web`, planned in macros in its `.phased/roadmap.md`.
 
 ## Initial risks
 See `registers/risks.yaml`.

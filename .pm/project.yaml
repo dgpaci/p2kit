@@ -5,9 +5,9 @@ code: P2KIT
 profile: agile                  # light | full | agile
 status: delivery
 stage:
-  current: 2
-  name: Delivery
-  start: 2026-11-17
+  current: 3
+  name: Hosted desk
+  start: 2026-12-02
   planned_end: 2026-12-31
 tolerances:
   time: { limit: 0, used: 0, unit: days }
@@ -61,3 +61,15 @@ approvals:
     by: Davide Paci
     date: 2026-12-02
     note: "reviews/2026-12-02.md: O-7 met"
+  - decision: approve-brief-v0.4
+    by: Davide Paci
+    date: 2026-12-02
+    note: brief v0.4 with O-8 hosted desk (WP-06) and scope extended to dgpaci/p2kit-web approved in chat
+  - decision: end-stage-2
+    by: Davide Paci
+    date: 2026-12-02
+    note: stage 2 ends 2026-12-02 instead of 2026-12-31, stated in chat
+  - decision: authorize-stage-3
+    by: Davide Paci
+    date: 2026-12-02
+    note: "stage 3 Hosted desk for WP-06, 2026-12-02 to 2026-12-31, stated in chat"
