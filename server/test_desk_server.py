@@ -940,6 +940,10 @@ class CommitPm(unittest.TestCase):
         with self.assertRaisesRegex(ds.ActionError, 'detached HEAD'):
             self.run_op(op='show')
 
+    def test_an_objectives_review_is_named_in_the_message(self):
+        self.assertEqual(ds.pm_message(['.pm/reviews/2026-12-02.md', '.pm/brief.md', '.pm/project.yaml']),
+                         'chore(pm): update an objectives review, the brief and project.yaml')
+
 
 FAKE_CLAUDE = r"""#!PYTHON
 # A headless Claude over stream-json for the tests: answers each user message as its first word says.

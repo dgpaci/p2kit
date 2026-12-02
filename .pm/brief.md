@@ -48,10 +48,10 @@ Ticked only after the Board states in chat that the objective is met.
 - [x] **O-6** Create and start from the desk — a new issue is drafted from the desk and the work on
   it starts in a Claude session with one action. *Done when:* from need to running session without
   leaving the desk except to confirm. Delivered by WP-05, met 2026-11-23.
-- [ ] **O-7** Measured against the brief — a review checks each objective against its *done when* on
+- [x] **O-7** Measured against the brief — a review checks each objective against its *done when* on
   a real project and ends in a document the Board decides on. *Done when:* the review document
   records, per objective, the evidence, the proposed verdict and the Board's decision, and the
-  brief's checklist is ticked from it.
+  brief's checklist is ticked from it. Met 2026-12-02, Davide Paci (reviews/2026-12-02.md).
 
 ## Desired outcome
 A project manager runs a project from the desk without falling back to the forge's web UI or to

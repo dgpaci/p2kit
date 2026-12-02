@@ -19,7 +19,7 @@ updated: <YYYY-MM-DD>
 <What the project must deliver, and by when, in one or two sentences.>
 
 ## Objectives
-Ticked only after the Board states in chat that the objective is met.
+Ticked only after the Board states in chat that the objective is met, from an objectives review (`/pm-review`).
 
 - [ ] **O-1** <one outcome, verifiable>. *Done when:* <the check that proves it, on real use>.
 - [ ] **O-2** <…>. *Done when:* <…>.

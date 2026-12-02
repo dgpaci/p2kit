@@ -677,6 +677,7 @@ export async function readProjectFiles($: EngineInterface, path: string, pmBranc
   }
   products.push(...(await listMarkdown($, source, `${pm}/reports`)))
   products.push(...(await listMarkdown($, source, `${pm}/digests`)))
+  products.push(...(await listMarkdown($, source, `${pm}/reviews`)))
   products.push(...(await listMarkdown($, source, `${pm}/presentations`)))
   const workPackages = await listMarkdown($, source, `${pm}/work-packages`)
   const project = await readIfExists($, source, `${pm}/project.yaml`)

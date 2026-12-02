@@ -17,6 +17,7 @@ committed with the code. The skills write it; the project desk reads it.
   reports/<date>-problem-I-<nnn>.md  report of a Problems register entry for the Board (/pm-problem)
   presentations/WP-<nn>.md  presentation of a work package to its users and the Board (/pm-present), listed under Documents
   digests/<date>.md         weekly digests (/pm-digest), listed under Documents after the reports
+  reviews/<date>.md         objectives reviews and the Board's decisions on them (/pm-review), listed under Documents after the digests
   registers/risks.yaml      Risk Register: response and Claude's verdict on it (/pm-risk)
   registers/issues.yaml     Issue Register
   registers/commit-notes.yaml  internal notes on the commits of work-package branches (/pm-note)
@@ -308,7 +309,8 @@ are not checked, and nothing is written to the forge. A `readiness` that is not 
 ### Approval decisions
 
 `authorize-initiation`, `authorize-project`, `authorize-stage-<n>`, `exception-plan-<n>`,
-`authorize-closure`, or free text. `by` must be the Executive or a Board member named in `roles`.
+`authorize-closure`, `objectives-review` (the Board's decision on the objectives of a review, `/pm-review`), or free
+text. `by` must be the Executive or a Board member named in `roles`.
 
 ## Work themes
 
@@ -368,7 +370,7 @@ Every product starts with a YAML frontmatter block:
 ```markdown
 ---
 title: Project Brief
-product: brief            # brief | pid | business-case | stage-plan | work-package | report | problem-report | digest | roadmap | presentation
+product: brief            # brief | pid | business-case | stage-plan | work-package | report | problem-report | digest | review | roadmap | presentation
 version: 0.1
 status: draft             # draft | submitted | approved | superseded
 updated: 2026-11-03
@@ -385,7 +387,8 @@ updated: 2026-11-03
 ```
 
 Ids are never renumbered; a dropped objective is struck through (`~~…~~`). An entry is ticked only
-after the user states in chat that the Board considers it met. Work packages name the objectives
+after the user states in chat that the Board considers it met, from an objectives review
+(`/pm-review`, *Objectives reviews* below). Work packages name the objectives
 they serve with `objectives:`; `/pm-digest` and `/pm-report` read both to say, per objective, which
 work packages serve it, how far they are, and which objectives no work package serves.
 
@@ -399,6 +402,31 @@ error. Shown: the overview row and the pane, `objectives <bar> <met>/<total>` af
 dropped ones not counted); the recap, an *Objectives* section right after the cards, before
 *Tolerances* and *Needs attention*; a work package's page, the objectives it serves above its
 phases. The progress of a work package is not measured on its objectives.
+
+### Objectives reviews
+
+`reviews/<date>.md`, written by `/pm-review`, checks objectives of the brief against their *done
+when* and is what the Board decides on. Frontmatter `product: review`, `status: submitted` while
+a decision is pending, `approved` once every objective in it is decided. After the title, a
+`## Summary` table (objective, proposed verdict, Board decision), then one `## O-<n> <title>`
+section per objective with, in this order:
+
+```markdown
+**Done when:** <the brief's text>
+**Work packages:** WP-05 (in progress, milestone Enhancing 14/17; open: #78)
+**Evidence:**
+- <fact> (<source: #n, path, short sha>)
+**Proposed verdict:** met | partly | not met — <why>
+**Checks by hand:**
+- [ ] <what the Senior User verifies on the real project>
+**Board decision:** pending | met — <date>, <by>. <note> | not met — <date>, <by>. <note>
+```
+
+The proposed verdict is Claude's; the Board decision is written only after the user states it in
+chat, and with it one `objectives-review` entry in `approvals` of `project.yaml` (its note names the
+review and the decisions) and, for each objective decided met, its box ticked in the brief with
+` Met <date>, <by> (reviews/<date>.md).` at the end of the entry. The desk lists reviews under
+Documents after the digests; `/pm-digest` names the latest one under *Against the brief objectives*.
 
 ### Work packages
 
