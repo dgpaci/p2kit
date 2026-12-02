@@ -57,3 +57,7 @@ approvals:
     by: Davide Paci
     date: 2026-12-01
     note: "stage 2 no longer continuous, ends 2026-12-31; WP-05 estimated 13 h (about 3 h a week); effort tolerance 3 h, time tolerance 0 days; stated in chat"
+  - decision: objectives-review
+    by: Davide Paci
+    date: 2026-12-02
+    note: "reviews/2026-12-02.md: O-7 met"

@@ -39,8 +39,10 @@ nothing.
       `O-<n> <short text> — <met | open>: <WPs serving it, each with status and its milestone's
       closed/total from the snapshot>; missing: <what still keeps the done-when from holding>`.
       Then, flagged: open objectives that **no** work package serves, and work packages that name
-      **no** objective. Ticking an objective is never this skill's job: when one looks met, say so
-      and leave the decision to the user. A brief with no `## Objectives` section → `the brief
+      **no** objective. Then the latest objectives review, the newest file of `.pm/reviews/`:
+      `Latest objectives review: reviews/<date>.md — <decided> decided, <pending> pending`, counted
+      on its `**Board decision:**` lines; none → `no objectives review yet (/pm-review)`. Ticking an
+      objective is never this skill's job: when one looks met, say so and suggest `/pm-review`. A brief with no `## Objectives` section → `the brief
       has no objectives checklist — add one (/pm-start-up template)`.
 3. Write the digest:
 

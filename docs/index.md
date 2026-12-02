@@ -25,6 +25,7 @@ The screenshots below come from a demo project, *Webshop renewal*, on the fictio
 | know where things stand | the desk, refreshed from git and the forge (GitHub or Forgejo) |
 | see who is overloaded or stuck | the Team tab: each person's items, WIP limit, stalled reviews |
 | report | `/pm-digest` (weekly, for the alignment meeting), `/pm-report` (Highlight Report for the Board), `/pm-document` (exception, end stage, end project and other reports, specs, manuals) |
+| check the objectives | `/pm-review`: per objective of the brief the evidence, a proposed verdict and the checks by hand, in a review the Board decides on; its decision ticks the brief |
 | handle problems | `/pm-problem`: add a problem to the register and, on request, its report for the Board — impact, options, recommendation — and its decision |
 | keep a diary | `/pm-log`: forge events, meeting decisions and actions |
 | account for time | the desk clock for your own time, *Close the day…* or `/pm-log` to write the day to your timesheet (`/pm-log` also records time the clock missed); the work packages' actual follows |

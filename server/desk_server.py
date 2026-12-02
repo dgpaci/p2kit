@@ -1631,7 +1631,8 @@ PM_NAMES = ((re.compile(r'^\.pm/registers/daily-log\.yaml$'), 'the daily log'), 
             (re.compile(r'^\.pm/registers/risks\.yaml$'), 'the risk register'), (re.compile(r'^\.pm/registers/issues\.yaml$'), 'the problems'),
             (re.compile(r'^\.pm/registers/commit-notes\.yaml$'), 'the commit notes'), (re.compile(r'^\.pm/registers/'), 'the registers'),
             (re.compile(r'^\.pm/work-packages/(WP-\d+)\.md$'), None), (re.compile(r'^\.pm/reports/'), 'a report'),
-            (re.compile(r'^\.pm/digests/'), 'a digest'), (re.compile(r'^\.pm/project\.yaml$'), 'project.yaml'))
+            (re.compile(r'^\.pm/digests/'), 'a digest'),
+            (re.compile(r'^\.pm/reviews/'), 'an objectives review'), (re.compile(r'^\.pm/brief\.md$'), 'the brief'), (re.compile(r'^\.pm/project\.yaml$'), 'project.yaml'))
 
 
 def git(root, *args, timeout=GIT_TIMEOUT):

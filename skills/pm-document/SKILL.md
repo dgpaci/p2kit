@@ -22,6 +22,7 @@ nothing.
    | Highlight Report, periodic report to the Board | `/pm-report` |
    | Issue Report, report of a problem or a request for change | `/pm-problem` |
    | weekly digest | `/pm-digest` |
+   | objectives review, the Board's decision on an objective | `/pm-review` |
    | retrospective, an entry of the Lessons Log | `/pm-retro` |
    | presentation or release notes of a work package | `/pm-present` |
    | work package | `/pm-package` |
