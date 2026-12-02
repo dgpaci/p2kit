@@ -674,7 +674,7 @@ entries:
 - `ref` is the forge item a `forge` event is about (`'#41'`, quoted: a `#` would start a
   comment); `register` the Issue or Risk Register entry an entry was moved to, `issue` the forge
   issue opened for it — both written by `/pm-log` after the user's OK.
-- The forge events of a day are the snapshot's `forgeIssues` / `forgePulls` with that `createdAt`
+- The forge events of a day (`server/catchup.py`, read by `/pm-log` through `server/daylog.py events`) are the snapshot's `forgeIssues` / `forgePulls` with that `createdAt`
   and `flow.closedIssues` / `flow.mergedPulls` with that `closedAt`, UTC days; an item opened and
   closed on the same day shows only as closed. A day holds at most one forge entry per (event,
   ref) pair: the same `ref` may appear as `issue opened` and `issue closed` on one day. The
@@ -840,6 +840,7 @@ committed except by *Commit .pm/*, the PM's own action.
 | Attach to a work package | `PATCH issues/<n>` with `milestone:` the key of the work package's milestone (`number` on GitHub, `id` on Forgejo); for a work package without `milestone:`, first the milestone named after its title (created, or reused when one carries that title), and after the patch its `milestone:` key | an open item; a work package whose `milestone:` exists on the forge, or one with a title and no `milestone:` |
 | Attach to… | as Attach to a work package, for every checked item in one preview | 1–50 items; closed and already attached ones left out |
 | Close the day | the day's lines of `.pm/timesheets/<login>/<yyyy-mm>.yaml` (`server/timesheet.py`); on Forgejo, on a second confirm, the issues' tracked times | a day with time logged on the project, no clock still adding to it |
+| Catch up on a day (forge events) | the day's forge events missing from `daily-log.yaml`, appended in one write as `kind: event, source: forge` entries with their `ref`, the next ids | a past day of *Days not logged* whose events are in the desk's snapshot |
 | Commit .pm/ | a git commit of the `.pm/` changes alone on the checked-out branch; the push on a second confirm | a branch, changes under `.pm/` |
 
 **Cross-repo actions.** On a project listing `repos:` every forge action goes to the item's own repo, resolved by the desk
@@ -942,6 +943,16 @@ with their hash and writes nothing; `write` writes them only while the draft kee
 `replace: true` when the day is already in the timesheet; `push`, on Forgejo and on its own confirm
 (*Send to Forgejo*), adds the issue lines to their tracked times. A running clock that still adds time
 to the day hides *Write*. Time the clock missed is recorded with `/pm-log`. Nothing is committed.
+
+**Days not logged** (issue #111). `GET /catchup` answers, per registered project with a `.pm/`, `{ login, days: [{ date,
+minutes, events }] }`, newest first (`server/catchup.py`): the past days, from the first day the Daily Log or the PM's
+timesheet holds and at most 14 days back, never today, that have time in the local time log on the project with no line of
+that day in `.pm/timesheets/<login>/` (`minutes`, resolved as `show` resolves it), or forge events of the snapshot the Daily
+Log does not hold (`events: [{ event, ref, title }]`, the rule of ### Daily Log). The login is the forge's own user (on a
+cross-repo project, of its first repo), asked once per project. The page shows them as a fourth box of Needs attention;
+*Catch up…* on a day previews `{ kind: 'log-events', project, date }` on `/action` and the day's time with `op: 'show'` on
+`/timesheet`, and writes each on its own *Yes, write it*. Nothing is written without it, no Claude runs, nothing is committed.
+An issue opened and closed after the missed day shows only as closed: its opening is not in the snapshot any more.
 
 **Commit .pm/** (issue #93). *Commit .pm/…* in the project head. `POST /commit { op, project, hash?,
 message? }`: `show` previews the branch (warned when it is not the default one), the changed files under
@@ -1064,8 +1075,9 @@ attention, once overdue. A project's form has eight tabs, in this order:
   is late or uncovered): *Unmanaged risks*; *Due activities* (overdue report, iteration and Daily Log
   actions, then the next 7 days, then the open retro actions); *Issues to manage* (blockers, WIP over
   the limit, and three groups closed until clicked: in progress but not ready, to triage — no
-  assignee and no milestone — and untouched for 90+ days). The pane lists the same three groups, one
-  count line per issue group.
+  assignee and no milestone — and untouched for 90+ days). With the helper a fourth box, *Days not
+  logged*, lists the past days whose time or forge events were never logged (**Days not logged**
+  above). The pane lists the same three groups, one count line per issue group, and no fourth box.
 - **Board** — a swimlane per work package with a milestone (see Work themes).
 - **Activity** — open milestones, pull requests and issues, with the selection bar.
 - **Team** — the roles as chips on top, then one card per person.

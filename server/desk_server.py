@@ -11,6 +11,7 @@ POST /timesheet {op, project, date} closes a day of the PM's time as /pm-log doe
 the timesheet lines, `write` writes them under the draft's hash, `push` sends the issue lines to Forgejo's tracked times.
 POST /commit {op, project} commits the project's .pm/ changes alone: `show` previews the diff and a message, `commit` commits
 them under the preview's hash, `push` pushes the branch on its own confirm. It never touches a file outside .pm/.
+GET /catchup answers the past days of each project whose time or forge events were never logged (server/catchup.py).
 GET /clock answers the desk clock and today's logged minutes per project; POST /clock starts, switches or stops it
 (server/timelog.py): the PM's own time, written to the local time log, never to a project. --timelog-home keeps the
 clock and the time log in the real home when --home is a desk of its own (the dev desk).
@@ -47,6 +48,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from desk_session import MAX_TEXT, ProposalRefused, Session, SessionError, Sessions, inside, session_command, session_env
 from doc_page import document_page
+import catchup
 import timelog
 
 DESK_DIR = '.claude/p2kit'
@@ -1173,6 +1175,116 @@ def plan_register_add(root, request, day=None):
     return preview, write
 
 
+def log_entries(text):
+    """The one-line entries of the Daily Log as dicts of their fields; a line the subset cannot read is left out."""
+    entries = []
+    for line in (text or '').splitlines():
+        match = FLOW_LINE.match(line)
+        if match:
+            try:
+                entries.append({f['key']: f['value'] for f in flow_items(match.group(2), True)})
+            except ActionError:
+                continue
+    return entries
+
+
+def read_snapshot(home):
+    """The desk's snapshot of the forge (desk.json, written by the mod every refresh); {} when there is none."""
+    path = os.path.join(home, DESK_DIR, 'desk.json')
+    try:
+        return json.loads(read_text(path))
+    except (OSError, ValueError):
+        return {}
+
+
+def event_text(event):
+    """The text of a forge event entry: `<event>: <title>`, one line within MAX_LINE, never holding both kinds of quote."""
+    text = ' '.join(f"{event['event']}: {event['title']}".split())[:MAX_LINE]
+    return text.replace('"', "'") if '"' in text and "'" in text else text
+
+
+def add_log_events(text, day, events):
+    """The forge events of a day as new Daily Log entries, `source: forge` with their ref, as /pm-log writes them. Returns the new
+    text, the entries' ids and the changes."""
+    first = int(next_entry_id(text, 'D').split('-')[1])
+    ids = [f'D-{first + n:03d}' for n in range(len(events))]
+    block = ['  - { ' + ', '.join([f'id: {entry_id}', f'date: {day}', 'kind: event', 'source: forge', 'text: ' + quoted(event_text(event), "'"),
+                                   'ref: ' + quoted(event['ref'], "'")]) + ' }' for entry_id, event in zip(ids, events)]
+    new_text, changes = append_entry(text, 'entries', block)
+    return new_text, ids, changes
+
+
+def plan_log_events(root, home, request):
+    """The preview of a past day's forge events missing from the Daily Log (catchup.missing_events on the desk's snapshot),
+    written in one go."""
+    day = request.get('date')
+    if not isinstance(day, str) or not DAY.match(day):
+        raise ActionError('the day is yyyy-mm-dd')
+    path = os.path.join(root, '.pm', 'registers', 'daily-log.yaml')
+    text = read_text(path) if os.path.exists(path) else None
+    project = catchup.snapshot_project(read_snapshot(home), root)
+    if project is None:
+        raise ActionError('the project is not in the desk\'s snapshot yet: wait for the next refresh')
+    events = catchup.missing_events(project, log_entries(text), day)
+    if not events:
+        raise ActionError(f'no forge event of {day} left to log')
+    new_text, ids, changes = add_log_events(text, day, events)
+    count = f'{len(ids)} forge event' + ('s' if len(ids) > 1 else '')
+    preview = {
+        'kind': 'log-events', 'project': root, 'summary': f'Add {count} of {day} to the daily log', 'ids': ids,
+        'file': os.path.relpath(path, root), 'fileHash': file_hash(text or ''), 'changes': changes,
+    }
+
+    def apply():
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        write_text(path, new_text)
+        return [', '.join(ids) + ' written']
+    return preview, apply
+
+
+# The login a project's timesheet is filed under, per project folder: the forge's own user, asked once. A failure is asked again
+# after LOGIN_RETRY seconds.
+LOGINS = {}
+LOGIN_RETRY = 600
+
+
+def timesheet_login(root, logs, forge=None):
+    """The PM's login on the project's forge (its first repo for a cross-repo project); None when it cannot be known."""
+    held = LOGINS.get(root)
+    if held and (held[0] or time.time() - held[1] < LOGIN_RETRY):
+        return held[0]
+    login = None
+    try:
+        repos = project_repos(root)
+        forge = forge or Forge(root, logs, repos[0]['name'] if repos else '')
+        login = (forge.call('GET', 'user') or {}).get('login')
+    except (ActionError, OSError, subprocess.SubprocessError, ValueError, IndexError):
+        login = None
+    login = login if isinstance(login, str) and re.match(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,38}$', login) else None
+    LOGINS[root] = (login, time.time())
+    return login
+
+
+def catch_up(home, logs=None, today=None, login=None):
+    """The days not logged of every registered project with a .pm/ (catchup.pending_days): {today, projects: {path: {login,
+    days}}}. `logs` is the home of the time log; `login`, a function of the project folder, the login of its timesheet."""
+    logs = logs or home
+    today = today or timelog.now().date()
+    login = login or (lambda root: timesheet_login(root, logs))
+    snapshot = read_snapshot(home)
+    found = {}
+    for root in registered_projects(home):
+        if not os.path.isdir(os.path.join(root, '.pm')):
+            continue
+        path = os.path.join(root, '.pm', 'registers', 'daily-log.yaml')
+        entries = log_entries(read_text(path) if os.path.exists(path) else '')
+        who = login(root)
+        days = catchup.pending_days(logs, root, entries, catchup.snapshot_project(snapshot, root), who, today)
+        if days:
+            found[root] = {'login': who, 'days': days}
+    return {'today': today.isoformat(), 'projects': found}
+
+
 def plan_assign(root, home, request, forge=None):
     """The change of the assignees of one issue or pull request: who, before and after, as the forge has it now."""
     number, login, op, repo = request.get('number'), request.get('login'), request.get('op'), request.get('repo') or ''
@@ -1628,6 +1740,8 @@ def run_action(home, request, forge=None):
         preview, apply = plan_log_owner(root, request, home, forge)
     elif request.get('kind') == 'wp-status':
         preview, apply = plan_wp_status(root, home, request, forge)
+    elif request.get('kind') == 'log-events':
+        preview, apply = plan_log_events(root, home, request)
     elif request.get('kind') in REGISTER_ADD:
         preview, write = plan_register_add(root, request)
         apply = lambda: (write(), [preview['id'] + ' written'])[1]
@@ -2099,6 +2213,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.answer(200, {'ok': True, 'pid': os.getpid()})
         if self.path == '/clock':
             return self.answer(200, clock_state(self.server.home, logs=self.server.logs))
+        if self.path == '/catchup':
+            return self.answer(200, catch_up(self.server.home, self.server.logs))
         if self.path == '/claude-token':
             return self.answer(200, token_state())
         # A document of a project, rendered from Markdown: a read, like the page, so it needs our Host and no token.

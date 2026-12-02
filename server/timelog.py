@@ -212,6 +212,59 @@ def add_interval(home, root, start, end, ref=None, kind='desk', at=None):
     return pieces
 
 
+def winner(intervals, active):
+    """Of the intervals running at once (indexes), the one the time goes to.
+
+    Declared time first (a manual entry, then the desk clock: SOURCE_RANK), then one on an issue before one on the
+    project, then the latest started.
+    """
+    return max(active, key=lambda index: (SOURCE_RANK.get(intervals[index].get('source'), 0),
+                                          intervals[index].get('ref') is not None, intervals[index]['start'], index))
+
+
+def resolve_day(intervals, day):
+    """Cuts the day's intervals where they overlap and gives each piece to one interval.
+
+    Only the PM's own time is cut: a Claude turn (PARALLEL_SOURCES) keeps its whole length, whatever runs beside it.
+    Returns the seconds per interval index, and the overlaps as `{from, to, kept, dropped}` (minutes on the dropped ones).
+    """
+    start_of_day, end_of_day = day_bounds(day)
+    clipped = [(index, max(one['start'], start_of_day), min(one['end'], end_of_day)) for index, one in enumerate(intervals)]
+    clipped = [piece for piece in clipped if piece[1] < piece[2]]
+    parallel = {index for index, one in enumerate(intervals) if one.get('source') in PARALLEL_SOURCES}
+    seconds = {index: (end - start).total_seconds() for index, start, end in clipped if index in parallel}
+    own = [piece for piece in clipped if piece[0] not in parallel]
+    cuts = sorted({moment for _, start, end in own for moment in (start, end)})
+    overlaps = []
+    for left, right in zip(cuts, cuts[1:]):
+        active = [index for index, start, end in own if start <= left and end >= right]
+        if not active:
+            continue
+        kept = winner(intervals, active)
+        seconds[kept] = seconds.get(kept, 0) + (right - left).total_seconds()
+        if len(active) > 1:
+            overlaps.append({'from': iso(left), 'to': iso(right), 'kept': kept, 'dropped': [index for index in active if index != kept]})
+    return seconds, overlaps
+
+
+def project_totals(intervals, seconds, root, remote):
+    """The seconds of a resolved day (`resolve_day`) that go to the project, per (ref, kind): the lines of its timesheet."""
+    totals = {}
+    for index, spent in seconds.items():
+        one = intervals[index]
+        if belongs(one, root, remote):
+            key = (one.get('ref'), one.get('kind', 'dev'))
+            totals[key] = totals.get(key, 0) + spent
+    return totals
+
+
+def project_minutes(home, day, root, remote):
+    """The minutes a timesheet would get for the project on `day`: its resolved time, each line rounded as /pm-log writes it."""
+    intervals, _ = read_day(home, day)
+    seconds, _ = resolve_day(intervals, day)
+    return sum(round(spent / 60) for spent in project_totals(intervals, seconds, root, remote).values())
+
+
 def minutes_by_project(home, day, remotes):
     """The minutes logged on `day` per project path; `remotes` maps each project path to its normalized origin or None."""
     intervals, _ = read_day(home, day)

@@ -90,7 +90,8 @@ risks* in *Needs attention* until its response is adequate, then is only counted
 your own time on the project, an issue or a meeting; *Close the day…* shows the day's lines and
 writes them to your timesheet (on Forgejo, *Send to Forgejo* adds them to the issues' tracked times);
 *Commit .pm/…* shows the branch, the files and the diff and commits `.pm/` alone, with *Push* as a
-second confirm. After any write the page redraws in place, keeping its tab, filters and selections.
+second confirm. A day you forgot to log shows up in *Needs attention* under *Days not logged* (the
+last two weeks): *Catch up…* proposes its forge events and its time, each written on its own *Yes*. After any write the page redraws in place, keeping its tab, filters and selections.
 
 **Talking with Claude in a dialog.** *Preview* in *+ issue*, *+ risk*, *+ problem* and *+ log* opens a
 conversation in the dialog itself: a headless Claude following the skill drafts from what you typed —

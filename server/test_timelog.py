@@ -235,7 +235,7 @@ class TimesheetTest(unittest.TestCase):
         result = self.draft()
         self.assertEqual([(l['kind'], l['minutes']) for l in result['lines']], [('desk', 180)])
         intervals, _ = timelog.read_day(self.h.home, DAY)
-        seconds, _ = timesheet.resolve_day(intervals, DAY)
+        seconds, _ = timelog.resolve_day(intervals, DAY)
         self.assertEqual((seconds.get(1), seconds.get(2)), (None, None))
 
     def test_the_pm_time_counts_once_an_issue_first_then_the_latest_started(self):
@@ -258,7 +258,7 @@ class TimesheetTest(unittest.TestCase):
                          [('#85', 'dev', 90), (None, 'desk', 120), (None, 'dev', 60)])
         self.assertEqual(result['overlaps'], [])
         intervals, _ = timelog.read_day(self.h.home, DAY)
-        self.assertEqual(timesheet.resolve_day(intervals, DAY)[0][3], 1800)
+        self.assertEqual(timelog.resolve_day(intervals, DAY)[0][3], 1800)
 
     def test_intervals_match_the_project_by_its_origin(self):
         self.h.log(at(9), at(10), '#85', remote=REMOTE, project='/a/worktree')
