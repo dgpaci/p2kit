@@ -28,7 +28,7 @@ task's journey from assignment to merge.
   sit in a *No team member* card. Logins and limits come from the
   `team:` section of `project.yaml`. The Activity tab shows the repo's open milestones — progress,
   due day, stalled items, pulls in review, and the work package carrying each — its open pull
-  requests, and its open issues grouped by milestone; an open issue missing a readiness heading
+  requests, and its open issues grouped by milestone; an assigned open issue missing a readiness heading
   (default Why / What changes / Done when, set in `readiness:` of `project.yaml`) is marked
   `notready`, counted on the card and filterable. The Metrics tab gives the flow of the last 30 and
   90 days from the repo's closed issues and merged pull requests — lead time, time to first review

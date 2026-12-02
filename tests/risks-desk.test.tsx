@@ -24,9 +24,10 @@ const PANE = {
 } as const
 const RUN = { command: 'pm-desk', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 160 } } as const
 
-test('the desk shows each risk with its response and verdict, and keeps the uncovered ones red in Needs attention', async ($, on) => {
-  // Needs attention, page and pane: every high open risk (score 6 or more), "<id> [<score>] <title> · <state>", the uncovered ones first and red, by score;
-  // the state is "no response", "response not assessed", "response not adequate: <reason>" or, plain, "response adequate: confirm the closure".
+test('the desk shows each risk with its response and verdict, and only the uncovered ones in Needs attention', async ($, on) => {
+  // Needs attention, page and pane (issue #115): Unmanaged risks lists every high open risk (score 6 or more) without an adequate response,
+  // red, by score, "<id> [<score>] <title> · <state>"; the state is "no response", "response not assessed" or "response not adequate: <reason>".
+  // A covered risk is only counted: "<n> covered risk(s) wait(s) for your closure".
   // The Risks section of the Registers tab: columns Risk, P × I, Response, Verdict, Status on the page; a second line per risk in the pane.
   // The register's skill is /pm-risk. A closed risk never shows in Needs attention.
   const project = buildProject({ path: '/t/portal', project: FILES['/t/portal/.pm/project.yaml'], products: [], workPackages: [], risks: RISKS }, '2026-11-23')
@@ -35,8 +36,9 @@ test('the desk shows each risk with its response and verdict, and keeps the unco
   expect(data.projects[0].risks[1]).toMatchObject({ responseActions: 'we wait', verdict: 'not-adequate', verdictReason: 'nobody watches the date' })
   const script = page.slice(page.lastIndexOf('<script>') + 8, page.lastIndexOf('</script>'))
   expect(script).toContain("const isCovered = r => !!r.responseActions && r.verdict === 'adequate'")
-  expect(script).toContain("p.risks.filter(r => isOpen(r.status) && r.score >= 6).sort((a, b) => isCovered(a) - isCovered(b) || b.score - a.score)")
-  expect(script).toContain("className: isCovered(r) ? '' : 'err', textContent: r.id + ' [' + r.score + '] ' + r.title + ' · ' + riskState(r)")
+  expect(script).toContain("p.risks.filter(r => isOpen(r.status) && r.score >= 6 && !isCovered(r)).sort((a, b) => b.score - a.score)")
+  expect(script).toContain("const covered = p.risks.filter(r => isOpen(r.status) && isCovered(r)).length")
+  expect(script).toContain("attentionRow([el('span', { className: 'err', textContent: r.id + ' [' + r.score + '] ' + r.title })], riskState(r))")
   for (const label of ["'no response'", "'response adequate: confirm the closure'", "'response not adequate'", "'response not assessed'", "'✔ adequate'", "'✘ not adequate'"]) {
     expect(script).toContain(label)
   }
@@ -62,9 +64,8 @@ test('the desk shows each risk with its response and verdict, and keeps the unco
   expect((await ui.find({ type: 'Text', text: 'R-002 [9] Provider late · response not adequate: nobody watches the date' }))?.props.color).toBe('red')
   // A low risk stays out of Needs attention; the register still shows it red without a response.
   expect(await ui.find({ type: 'Text', text: /^R-003 \[2\] Email pricing · / })).toBeFalsy()
-  const covered = await ui.find({ type: 'Text', text: 'R-001 [6] Branch staff keep the old procedure · response adequate: confirm the closure' })
-  expect(covered).toBeTruthy()
-  expect(covered?.props.color).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /^R-001 \[6\] Branch staff keep the old procedure · / })).toBeFalsy()
+  expect(await ui.find({ type: 'Text', text: '1 covered risk waits for your closure' })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /^R-004 \[9\] Old server · / })).toBeFalsy()
 
   await ui.press({ key: 'tab:registers' })

@@ -38,7 +38,7 @@ test('the browser page shows the Team tab and a WIP badge for each person over t
   // wf:contract: the roles on top as one chip each ("<role> · <people>").
   // wf:contract: The Team tab shows one block per person: name, "@<login>" or "no forge login", role labels, "WIP <wip>/<wipLimit>",
   // wf:contract: and their items with the labels "review asked", "in progress", "to do", "waiting for review", "stalled".
-  // wf:contract: The overview card head and the recap's "Needs attention" show "WIP <person> <wip>/<wipLimit>" for each person with isOverLimit,
+  // wf:contract: The overview card head and the Issues to manage of the recap's "Needs attention" show "WIP <person> <wip>/<wipLimit>" for each person with isOverLimit,
   // wf:contract: and nothing about WIP for a project where nobody is over the limit. The inline script still compiles.
   const busy = project('/p', 'Busy', [
     member('Anna', 'anna', 4, 3, [
@@ -63,7 +63,7 @@ test('the browser page shows the Team tab and a WIP badge for each person over t
   expect(script).toContain("const overLimit = p => p.team.filter(m => m.isOverLimit)")
   expect(script).toContain("const wipText = m => 'WIP ' + m.person + ' ' + m.wip + '/' + m.wipLimit")
   expect(script).toContain('...wipBadges(p))')
-  expect(script).toContain("...overLimit(p).map(m => el('div', { className: 'err', textContent: wipText(m) }))")
+  expect(script).toContain("...overLimit(p).map(m => attentionRow([el('span', { className: 'err', textContent: wipText(m) })], ''))")
   expect(page).not.toContain('WIP Carla')
   expect(script).toContain('function draw()')
   expect(script).not.toContain('${')

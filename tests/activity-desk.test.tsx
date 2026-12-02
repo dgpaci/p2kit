@@ -16,7 +16,7 @@ const MILESTONES = [
 ]
 const ISSUES = [
   { number: 1, title: 'In v1', html_url: 'https://h/issues/1', updated_at: '2026-11-12T09:00:00Z', assignees: [], milestone: { title: 'v1' }, body: READY },
-  { number: 2, title: 'Bare', html_url: 'https://h/issues/2', updated_at: '2026-11-11T09:00:00Z', assignees: [], milestone: null, body: null },
+  { number: 2, title: 'Bare', html_url: 'https://h/issues/2', updated_at: '2026-11-11T09:00:00Z', assignees: [{ login: 'dgpaci' }], milestone: null, body: null },
 ]
 const PULLS = [
   { number: 8, title: 'Spike', html_url: 'https://h/pulls/8', updated_at: '2026-11-10T09:00:00Z', draft: true, milestone: { title: 'v1' } },
