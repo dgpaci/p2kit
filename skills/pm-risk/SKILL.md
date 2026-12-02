@@ -8,8 +8,8 @@ description: Keep the Risk Register of a p2kit project — add a risk, record ho
 A risk carries a response type (`response`: reduce, accept, …) and how it is actually handled
 (`response_actions`); Claude assesses those actions and records a verdict, `adequate` or
 `not-adequate`, with one line of reasoning (docs/pm-schema.md → *`registers/risks.yaml`*). The desk
-keeps every high open risk (score 6 or more) in Needs attention, red until its response is judged adequate, then waiting
-for the closure. This skill writes only `.pm/registers/risks.yaml`, after the user's OK for each
+lists every high open risk (score 6 or more) under Unmanaged risks in Needs attention, red, until its response is judged
+adequate; from then on it only counts it among the covered risks waiting for the closure. This skill writes only `.pm/registers/risks.yaml`, after the user's OK for each
 change; it never closes a risk on its own, never touches the forge and commits nothing.
 
 1. Read `.pm/project.yaml` (`code`, the people of `roles`) and `.pm/registers/risks.yaml` (create
@@ -67,7 +67,7 @@ change; it never closes a risk on its own, never touches the forge and commits n
    change only its keys named in the draft, leaving every other risk and line as it is. A risk
    written as a flow map `{ … }` may be rewritten as a block entry when it gains these keys.
 8. Tell the user in a few lines what was written (risk ids, response recorded, verdict, closed),
-   that the desk shows it at its next refresh — red in Needs attention until the response is
-   judged adequate, then waiting for the closure — and, for each risk judged adequate and still
+   that the desk shows it at its next refresh — red under Unmanaged risks until the response is
+   judged adequate, then only counted among the covered risks waiting for the closure — and, for each risk judged adequate and still
    open, ask whether to close it. Nothing is committed: `.pm/` is committed with the code, when
    the user decides.

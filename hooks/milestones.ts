@@ -41,14 +41,17 @@ export function toMilestoneProgress(milestones: RestMilestone[], issues: RestIss
   return progress.sort((a, b) => (a.due === b.due ? 0 : !a.due ? 1 : !b.due ? -1 : a.due.localeCompare(b.due)) || a.title.localeCompare(b.title))
 }
 
-/** The open issues (pull requests dropped), most recently updated first, each with the readiness headings its body lacks, its assignees and its state against the open pulls. */
+/**
+ * The open issues (pull requests dropped), most recently updated first, each with its assignees, its state against the open pulls and
+ * the readiness headings its body lacks — checked only on an assigned issue: readiness matters once someone takes the issue up.
+ */
 export function toForgeIssues(issues: RestIssue[], headings: string[] = DEFAULT_HEADINGS, pulls: RestPull[] = []): ForgeIssue[] {
   return issues
     .filter(isPlainIssue)
     .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
     .map(issue => ({
       ...repoOf(issue), number: issue.number, title: issue.title, url: issue.html_url, createdAt: (issue.created_at ?? '').slice(0, 10), updatedAt: issue.updated_at.slice(0, 10),
-      milestone: issue.milestone?.title ?? '', missing: getMissingHeadings(issue.body, headings), assignees: logins(issue.assignees), state: getIssueState(issue, pulls),
+      milestone: issue.milestone?.title ?? '', missing: logins(issue.assignees).length ? getMissingHeadings(issue.body, headings) : [], assignees: logins(issue.assignees), state: getIssueState(issue, pulls),
     }))
 }
 

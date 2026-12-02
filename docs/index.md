@@ -82,8 +82,8 @@ package or assign many at once), **Documents** (the `.pm/` products; a Markdown 
 readable HTML page when the desk helper serves the page), **Registers** (risks with their response
 and Claude's verdict on it, approvals, problems, lessons, iterations, then the Daily Log, each kind
 of entry in its own colour, newest first, filterable by day, kind and text, its open actions checked and given
-an owner with *Assign to…*, which offers every person of `roles` and `team.people`; a high risk stays in *Needs
-attention* until its response is adequate and you confirm the closure).
+an owner with *Assign to…*, which offers every person of `roles` and `team.people`; a high risk stays under *Unmanaged
+risks* in *Needs attention* until its response is adequate, then is only counted until you confirm the closure).
 
 **The project head** (browser page with the helper) carries the day's routine: *⏱ Start clock* records
 your own time on the project, an issue or a meeting; *Close the day…* shows the day's lines and
@@ -107,7 +107,7 @@ both at the same time. Take issue #12 of WP-02, *Three-step checkout*.
 
 1. **Giulia assigns it.** From the desk she creates the issue in the work package's milestone and
    assigns it to Marco (or drafts it with `/pm-issue`). The issue carries the readiness headings —
-   *Why*, *What changes*, *Done when* — otherwise it is flagged `notready`.
+   *Why*, *What changes*, *Done when* — otherwise, once assigned, it is flagged `notready`.
    *p2kit:* To do on WP-02's lane. *Marco's forge-desk:* `todo`.
 2. **Marco starts.** He presses *Solve* on his forge-desk, which opens a Claude session in his
    checkout. His first commit referencing #12 moves it on.

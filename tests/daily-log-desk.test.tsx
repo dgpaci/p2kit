@@ -29,7 +29,8 @@ test('the desk shows a Daily log tab and the overdue actions, in the page and th
   // wf:contract: The Daily log is the last section of the Registers tab (board.ts REGISTERS, register.tsx registers), headed "Daily log · <n> open actions" (#75);
   // wf:contract: its open actions add to the Registers tab count.
   // wf:contract: Its body: a block per day, newest first, its entries newest first too (file order reversed); with no log it is named on the "Empty: …" line with /pm-log.
-  // wf:contract: Recap, page and pane: in Needs attention one red line per overdue action, "<id> <text> · <owner> · due <due>" (owner part only when set).
+  // wf:contract: Recap, page and pane: in the Due activities of Needs attention one red line per overdue action, oldest due first,
+  // wf:contract: "<id> <text> · <owner> · due <due>" (owner part only when set) and how many days late: " · <n> d late" in the pane (issue #115).
   // wf:contract: The page script still contains no "${"; the pane state shape becomes projects-15.
   const files = (path: string) => ({ path, project: FILES[`${path}/.pm/project.yaml`], products: [], workPackages: [], dailyLog: FILES[`${path}/.pm/registers/daily-log.yaml`] })
   const logged = buildProject(files('/t/logged'), '2026-11-20')
@@ -39,7 +40,7 @@ test('the desk shows a Daily log tab and the overdue actions, in the page and th
   const script = page.slice(page.lastIndexOf('<script>') + 8, page.lastIndexOf('</script>'))
   expect(script).toContain("openActions(p).length + openLogActions(p).length\n")
   expect(script).toContain("['log', 'Daily log', p => logOf(p).length, p => openLogActions(p).length + ' open actions', '/pm-log', dailyLog],\n]")
-  expect(script).toContain("...logOf(p).filter(d => d.isOverdue)")
+  expect(script).toContain("const overdue = log.filter(d => d.isOverdue).sort(byDue)")
   expect(script).toContain('const list = entries.filter(d => d.date === day).reverse()\n')
   expect(script).not.toContain('${')
 
@@ -58,7 +59,7 @@ test('the desk shows a Daily log tab and the overdue actions, in the page and th
 
   const ui = await $.ui.mount(PANE)
   await ui.press({ key: 'open:/t/logged' })
-  expect(await ui.find({ type: 'Text', text: 'D-002 send the price list · Marco Bianchi · due 2026-11-19' })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: 'D-002 send the price list · Marco Bianchi · due 2026-11-19 · 1 d late' })).toBeTruthy()
   expect(await ui.find({ type: 'Button', key: 'tab:registers', text: 'Registers 1' })).toBeTruthy()
   await ui.press({ key: 'tab:registers' })
   expect(await ui.find({ type: 'Text', text: 'Daily log · 1 open actions' })).toBeTruthy()

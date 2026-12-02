@@ -48,8 +48,8 @@ function mockDesk(on: Parameters<Parameters<typeof test>[1]>[1], gh: string[][])
 }
 
 test('open issues missing a readiness heading are counted, marked notready and filtered, in the pane', async ($, on) => {
-  // wf:contract: loadProjects sets each forge issue's `missing` (getMissingHeadings of its body against the project's headings in force)
-  // wf:contract: and Project.notReady = the open issues with something missing. Only GETs reach the forge: the check writes nothing.
+  // wf:contract: loadProjects sets each assigned forge issue's `missing` (getMissingHeadings of its body against the project's headings in force),
+  // wf:contract: [] on an unassigned one (issue #115), and Project.notReady = the open issues with something missing. Only GETs reach the forge: the check writes nothing.
   // wf:contract: Pane: the overview and the recap show "notready <N>" when N > 0, nothing when 0. In the Activity tab and the Team tab
   // wf:contract: a not-ready issue's line ends with " · notready". The `filter:notready` button ("Not ready only") keeps only those issues
   // wf:contract: in the Activity tab; the filter is reset when another project is opened or the pane goes back to the overview.
@@ -65,21 +65,22 @@ test('open issues missing a readiness heading are counted, marked notready and f
 
   await $.command.run(RUN)
   const named = (name: string): Project => stored.find(project => project.name === name)!
-  expect(named('Gh').forgeIssues.map(one => [one.number, one.missing])).toEqual([[1, []], [2, ['What changes', 'Done when']], [3, ['Why', 'What changes', 'Done when']]])
-  expect(named('Gh').notReady).toBe(2)
-  // Custom headings: only "Context" is asked, and no issue has it.
+  expect(named('Gh').forgeIssues.map(one => [one.number, one.missing])).toEqual([[1, []], [2, ['What changes', 'Done when']], [3, []]])
+  expect(named('Gh').notReady).toBe(1)
+  // Custom headings: only "Context" is asked, and no issue has it; only the assigned one is checked.
   expect(named('Custom').readiness).toEqual(['Context'])
-  expect(named('Custom').notReady).toBe(3)
+  expect(named('Custom').notReady).toBe(1)
   expect(gh.every(argv => argv.length === 3 && argv[1] === 'api')).toBe(true)
 
   const ui = await $.ui.mount(PANE)
-  expect(await ui.find({ type: 'Text', text: 'notready 2' })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: 'notready 1' })).toBeTruthy()
   await ui.press({ key: 'open:/t/gh' })
-  expect(await ui.find({ type: 'Text', text: 'notready 2' })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: 'notready 1' })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: '1 in progress, not ready' })).toBeTruthy()
   await ui.press({ key: 'tab:activity' })
   expect(await ui.find({ type: 'Text', text: /#1 Ready$/ })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /#2 Bare · notready$/ })).toBeTruthy()
-  expect(await ui.find({ type: 'Text', text: /#3 Empty · notready$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /#3 Empty$/ })).toBeTruthy()
   await ui.press({ key: 'filter:notready' })
   expect(await ui.find({ type: 'Text', text: /#1 Ready$/ })).toBeFalsy()
   expect(await ui.find({ type: 'Text', text: /#2 Bare · notready$/ })).toBeTruthy()
@@ -97,7 +98,7 @@ test('open issues missing a readiness heading are counted, marked notready and f
 test('the browser page marks not-ready issues, filters them and counts them in the card and the recap', () => {
   // wf:contract: The browser page shows a `notready` pill (class notready, title "missing: <headings>") on each not-ready issue of the
   // wf:contract: Activity tab and on Team tab issues whose number is a not-ready forge issue; a "Not ready only" toggle in the
-  // wf:contract: Activity tab; "notready <N>" in the card head and "<N> issues not ready" in the recap's "Needs attention" when N > 0.
+  // wf:contract: Activity tab; "notready <N>" in the card head and an "In progress, not ready" group in the Issues to manage of "Needs attention".
   const bare = { number: 2, title: 'Bare', url: 'https://h/issues/2', updatedAt: '2026-11-11', milestone: 'v1', missing: ['Done when'] }
   const project: Project = {
     ...buildProject({ path: '/p', project: 'name: P\n', products: [], workPackages: [] }, '2026-11-13'),
@@ -108,7 +109,7 @@ test('the browser page marks not-ready issues, filters them and counts them in t
   const json = page.slice(page.indexOf('<script type="application/json" id="data">') + 42, page.indexOf('</script>'))
   expect(JSON.parse(json).projects[0].forgeIssues).toEqual([bare])
   const script = page.slice(page.lastIndexOf('<script>') + 8, page.lastIndexOf('</script>'))
-  for (const label of ["'notready'", "'missing: '", "'Not ready only'", "' issues not ready'"]) expect(script).toContain(label)
+  for (const label of ["'notready'", "'missing: '", "'Not ready only'", "'In progress, not ready'"]) expect(script).toContain(label)
   expect(script).toContain('function draw()')
   expect(script).not.toContain('${')
 })

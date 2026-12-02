@@ -130,6 +130,19 @@ select:focus-visible, textarea:focus-visible, input[type=text]:focus-visible, in
 .card .v { font-size: 20px; font-weight: 600; margin-top: 2px; }
 .card .s { font-size: 12px; color: var(--dim); }
 .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 0 24px; }
+.attn { border: 1px solid var(--line); border-radius: 8px; margin-bottom: 8px; overflow: hidden; }
+.attn.hot { border-color: var(--red); }
+.attn-head { display: flex; align-items: baseline; gap: 8px; width: 100%; border: 0; border-radius: 0; background: var(--chip); padding: 6px 10px; text-align: left; }
+.attn-head .caret { color: var(--dim); width: 10px; }
+.attn-title { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--dim); flex: 1; }
+.attn-sum { font-size: 13px; font-weight: 600; }
+.attn-body { padding: 2px 10px 8px; }
+.attn-row { display: flex; justify-content: space-between; gap: 10px; padding: 4px 0; border-top: 1px solid var(--line); font-size: 13px; }
+.attn-row:first-child { border-top: 0; }
+.attn-row > span:last-child { white-space: nowrap; font-size: 12px; }
+.attn-sub { display: block; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--dim); margin: 8px 0 2px; }
+button.attn-sub { border: 0; background: none; padding: 0; border-radius: 0; }
+.attn-foot { font-size: 12px; margin-top: 6px; }
 .note { padding-left: 12px; font-size: 13px; }
 .crumb { margin-bottom: 10px; }
 .members { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0; align-items: center; }
@@ -1211,26 +1224,98 @@ function overview() {
 }
 
 // A risk is covered when its response actions are written and Claude judged them adequate; a snapshot of older code has neither, so
-// its risks read as uncovered. A covered risk stays open, and in Needs attention, until the user confirms its closure in chat.
+// its risks read as uncovered. A covered risk stays open until the user confirms its closure in chat: Needs attention only counts it.
 const isCovered = r => !!r.responseActions && r.verdict === 'adequate'
 const riskState = r => !r.responseActions ? 'no response' : r.verdict === 'adequate' ? 'response adequate: confirm the closure'
   : r.verdict === 'not-adequate' ? 'response not adequate' + (r.verdictReason ? ': ' + r.verdictReason : '') : 'response not assessed'
 
+// Needs attention: three boxes (unmanaged risks, due activities, issues to manage), closed until clicked so the block stays as short as
+// Tolerances beside it; the head carries the count, red when something is late or uncovered. The pane's copy is hooks/attention.ts.
+const SOON_DAYS = 7
+const UNTOUCHED_DAYS = 90
+const addDays = (day, n) => new Date(Date.parse(day + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10)
+const daysFrom = (from, to) => Math.round((Date.parse(to + 'T00:00:00Z') - Date.parse(from + 'T00:00:00Z')) / 864e5)
+const byDue = (a, b) => a.due.localeCompare(b.due)
+// The issue groups of the Issues box: assigned but lacking a readiness heading, with neither assignee nor milestone, not updated for 90 days.
+const issueGroups = (issues, today) => ({
+  notReady: issues.filter(i => (i.missing || []).length),
+  toTriage: issues.filter(i => !(i.assignees || []).length && !i.milestone),
+  untouched: issues.filter(i => i.updatedAt && i.updatedAt < addDays(today, -UNTOUCHED_DAYS)),
+})
+// Which boxes and issue groups are open, by project: page-local, so a redraw keeps them and a reload closes them.
+const attentionOpen = new Set()
+const attentionToggle = key => { attentionOpen.has(key) ? attentionOpen.delete(key) : attentionOpen.add(key); draw() }
+function attentionBox(key, title, summary, isHot, body) {
+  const isShown = attentionOpen.has(key)
+  return el('div', { className: 'attn' + (isHot ? ' hot' : '') },
+    el('button', { className: 'attn-head', onclick: () => attentionToggle(key) },
+      el('span', { className: 'caret', textContent: isShown ? '▾' : '▸' }), el('span', { className: 'attn-title', textContent: title }),
+      el('span', { className: 'attn-sum' + (isHot ? ' err' : ''), textContent: summary })),
+    isShown ? el('div', { className: 'attn-body' }, ...body) : null)
+}
+const attentionRow = (main, meta, className = '') => el('div', { className: 'attn-row ' + className }, el('span', {}, ...main), el('span', { className: 'dim', textContent: meta }))
+const attentionEmpty = text => el('div', { className: 'dim attn-row', textContent: text })
+
 function attention(p) {
-  const blockers = p.blockers.map(b => [b.wp, b.sha, b.text])
-  // The high open risks (score 6 or more): the uncovered ones first and red, then the covered ones waiting for the closure; by score.
-  const risks = p.risks.filter(r => isOpen(r.status) && r.score >= 6).sort((a, b) => isCovered(a) - isCovered(b) || b.score - a.score)
-  const lines = [
-    ...blockers.map(([wp, sha, text]) => el('div', { className: 'err' }, el('span', { className: 'mono', textContent: wp + ' ' + sha + ' ' }), text)),
-    ...risks.map(r => el('div', { className: isCovered(r) ? '' : 'err', textContent: r.id + ' [' + r.score + '] ' + r.title + ' · ' + riskState(r) })),
-    p.nextReport.isOverdue ? el('div', { className: 'err', textContent: 'Highlight report overdue since ' + p.nextReport.due }) : null,
-    p.iteration && p.iteration.isOverdue ? el('div', { className: 'err', textContent: 'Iteration ' + p.iteration.number + ' past its end (' + p.iteration.end + ')' }) : null,
-    ...openActions(p).map(a => el('div', { textContent: actionText(a) })),
-    ...logOf(p).filter(d => d.isOverdue).map(d => el('div', { className: 'err', textContent: d.id + ' ' + d.text + (d.owner ? ' · ' + d.owner : '') + ' · due ' + d.due })),
-    ...overLimit(p).map(m => el('div', { className: 'err', textContent: wipText(m) })),
-    p.notReady ? el('div', { textContent: p.notReady + ' issues not ready' }) : null,
+  const today = localDay(new Date(data.refreshedAt))
+  // Risks: the high open ones (score 6 or more) without an adequate response, by score; the covered ones are only counted.
+  const risks = p.risks.filter(r => isOpen(r.status) && r.score >= 6 && !isCovered(r)).sort((a, b) => b.score - a.score)
+  const covered = p.risks.filter(r => isOpen(r.status) && isCovered(r)).length
+  const riskBox = attentionBox(p.path + ':risks', 'Unmanaged risks', risks.length ? risks.length + ' unmanaged' : 'none', risks.length > 0, [
+    ...(risks.length ? risks.map(r => attentionRow([el('span', { className: 'err', textContent: r.id + ' [' + r.score + '] ' + r.title })], riskState(r)))
+      : [attentionEmpty('No high open risk without an adequate response.')]),
+    covered ? el('div', { className: 'attn-foot dim' }, covered + ' covered ' + (covered === 1 ? 'risk waits' : 'risks wait') + ' for your closure · ',
+      el('a', { href: '#', textContent: 'Registers', onclick: e => { e.preventDefault(); go(p.path + '/tab/registers') } })) : null,
+  ])
+
+  // Due: what is late (report, iteration, Daily Log actions, oldest first), then the actions due in the next 7 days, then the open retro actions.
+  const log = logOf(p).filter(d => isOpenAction(d) && d.due)
+  const overdue = log.filter(d => d.isOverdue).sort(byDue)
+  const soon = log.filter(d => !d.isOverdue && d.due <= addDays(today, SOON_DAYS)).sort(byDue)
+  const late = [
+    p.nextReport.isOverdue ? attentionRow([el('span', { className: 'err', textContent: 'Highlight report overdue since ' + p.nextReport.due })], '') : null,
+    p.iteration && p.iteration.isOverdue ? attentionRow([el('span', { className: 'err', textContent: 'Iteration ' + p.iteration.number + ' past its end (' + p.iteration.end + ')' })], '') : null,
+    ...overdue.map(d => attentionRow([el('span', { className: 'err', textContent: d.id + ' ' + d.text + (d.owner ? ' · ' + d.owner : '') + ' · due ' + d.due })], daysFrom(d.due, today) + ' d late')),
   ].filter(Boolean)
-  return lines.length ? lines : [el('p', { className: 'dim', textContent: 'Nothing.' })]
+  const reportSoon = !p.nextReport.isOverdue && p.nextReport.due && p.nextReport.due <= addDays(today, SOON_DAYS)
+  const next = [
+    reportSoon ? attentionRow(['Highlight report'], 'due ' + p.nextReport.due) : null,
+    ...soon.map(d => attentionRow([d.id + ' ' + d.text + (d.owner ? ' · ' + d.owner : '')], 'due ' + d.due)),
+  ].filter(Boolean)
+  const actions = openActions(p)
+  const dueBox = attentionBox(p.path + ':due', 'Due activities', late.length ? late.length + ' overdue' : next.length ? next.length + ' in ' + SOON_DAYS + ' days' : 'none', late.length > 0, [
+    ...late,
+    ...(next.length ? [el('div', { className: 'attn-sub', textContent: 'Next ' + SOON_DAYS + ' days' }), ...next] : []),
+    ...(actions.length ? [el('div', { className: 'attn-sub', textContent: 'Open retro actions' }), ...actions.map(a => attentionRow([actionText(a)], ''))] : []),
+    late.length || next.length || actions.length ? null : attentionEmpty('Nothing late or due in the next ' + SOON_DAYS + ' days.'),
+  ])
+
+  // Issues: blockers and WIP over the limit, then the three issue groups, each closed until clicked.
+  const groups = issueGroups(p.forgeIssues, today)
+  const urgent = [
+    ...p.blockers.map(b => el('div', { className: 'attn-row err' }, el('span', {}, el('span', { className: 'mono', textContent: b.wp + ' ' + b.sha + ' ' }), b.text), el('span', {}))),
+    ...overLimit(p).map(m => attentionRow([el('span', { className: 'err', textContent: wipText(m) })], '')),
+  ]
+  const issueLine = (i, meta) => el('div', { className: 'attn-row' }, el('span', {}, el('a', { href: i.url, className: 'mono', textContent: refOf(i) }), ' ' + i.title),
+    el('span', { className: 'dim' }, meta, ' ', notReadyPill(i.missing || [])))
+  const group = (key, title, list, meta) => {
+    const k = p.path + ':issues:' + key
+    return list.length ? [
+      el('button', { className: 'attn-sub attn-toggle', onclick: () => attentionToggle(k) }, (attentionOpen.has(k) ? '▾ ' : '▸ ') + title + ' · ' + list.length),
+      ...(attentionOpen.has(k) ? list.map(i => issueLine(i, meta(i))) : []),
+    ] : []
+  }
+  const parts = [p.blockers.length ? p.blockers.length + (p.blockers.length === 1 ? ' blocker' : ' blockers') : '',
+    overLimit(p).length ? overLimit(p).length + ' over WIP' : '', groups.notReady.length ? groups.notReady.length + ' not ready' : '',
+    groups.toTriage.length ? groups.toTriage.length + ' to triage' : '', groups.untouched.length ? groups.untouched.length + ' untouched' : ''].filter(Boolean)
+  const issueBox = attentionBox(p.path + ':issues', 'Issues to manage', parts.join(' · ') || 'none', urgent.length > 0, [
+    ...urgent,
+    ...group('notready', 'In progress, not ready', groups.notReady, i => (i.assignees || []).join(', ')),
+    ...group('triage', 'To triage: no assignee, no milestone', groups.toTriage, i => i.updatedAt),
+    ...group('untouched', 'Untouched for ' + UNTOUCHED_DAYS + '+ days', groups.untouched, i => i.updatedAt),
+    parts.length ? null : attentionEmpty('No blocker, no WIP over the limit, no issue to triage.'),
+  ])
+  return [riskBox, dueBox, issueBox]
 }
 
 // Per objective: ticked or open (struck through when dropped), the work packages naming it and how many are completed.

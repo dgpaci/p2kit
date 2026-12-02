@@ -295,9 +295,12 @@ throughput of the 90 days: stacked CSS bars on the browser page, one line per we
 
 An open issue is ready when its body carries every heading of `readiness.headings` (default
 `[Why, What changes, Done when]`) as a Markdown heading line — `#` to `######`, a space, the text;
-level, case, a trailing `:` and closing `#`s do not matter. An issue missing one is `notready`: a
+level, case, a trailing `:` and closing `#`s do not matter. Only an **assigned** issue is checked:
+readiness matters once someone takes the issue up, and an unassigned one is never `notready`.
+An assigned issue missing a heading is `notready`: a
 pill naming what is missing in the Activity and Team tabs, a "Not ready only" filter on the
-issues of the Activity tab, `notready <N>` on the project and `<N> issues not ready` in the recap. Pull requests
+issues of the Activity tab, `notready <N>` on the project and an *In progress, not ready* group
+in Needs attention. Pull requests
 are not checked, and nothing is written to the forge. A `readiness` that is not a map, or
 `headings` that is not a non-empty list, is the project error
 `readiness.headings: expected a list of headings` and the default applies.
@@ -515,11 +518,11 @@ All four are optional: a risk without them has no response. `cause`, optional, i
 the risk happen, on one line in double quotes; the desk's *+ risk* writes it when given, and
 `/pm-risk` weighs the response against it.
 
-A risk is **covered** when it has `response_actions` and `verdict: adequate`. The desk shows every
-high open risk (score 6 or more) in Needs attention: red with `no response`, `response not assessed` or
-`response not adequate: <reason>` until covered, then plain with `response adequate: confirm the
-closure`. An adequate verdict never closes a risk: it stays `open`, and in Needs attention, until
-the user confirms the closure in chat and `/pm-risk` writes `status: closed`. The Risks section of
+A risk is **covered** when it has `response_actions` and `verdict: adequate`. The desk lists every
+high open risk (score 6 or more) not covered under *Unmanaged risks* in Needs attention, red, with
+`no response`, `response not assessed` or `response not adequate: <reason>`. A covered risk is only
+counted there (`<n> covered risks wait for your closure`). An adequate verdict never closes a risk:
+it stays `open` until the user confirms the closure in chat and `/pm-risk` writes `status: closed`. The Risks section of
 the Registers tab shows the response and the verdict next to each risk, red on any open risk not
 covered. The `high risks` count of the overview row counts only the high open risks not covered.
 
@@ -618,7 +621,7 @@ actions:
 - The **last retrospective** is the latest `retrospectives[].date`.
 - Errors: the file is parsed once, a parse failure is one error `lessons.yaml: <reason>` and the
   three lists stay empty.
-- The desk: one line per open action in Needs attention (`<id> <text> #<issue>`), and a Lessons
+- The desk: one line per open action under *Due activities* in Needs attention (`<id> <text> #<issue>`), and a Lessons
   section of the Registers tab, headed by the open actions: the last retrospective, the actions
   open first, the lessons newest first. On the page an action's issue links to the forge.
 
@@ -647,8 +650,9 @@ entries:
   and `flow.closedIssues` / `flow.mergedPulls` with that `closedAt`, UTC days; an item opened and
   closed on the same day shows only as closed. The **last log** is the latest `date`.
 - Errors: a parse failure is one error `daily-log.yaml: <reason>` and the list stays empty.
-- The desk: one red line per overdue action in Needs attention (`<id> <text> · <owner> · due
-  <due>`), and a Daily log section closing the Registers tab, headed by the open actions: a block per day, newest
+- The desk: under *Due activities* in Needs attention, one red line per overdue action, oldest due
+  first (`<id> <text> · <owner> · due <due>` and the days late), then the open actions due in the
+  next 7 days; and a Daily log section closing the Registers tab, headed by the open actions: a block per day, newest
   first, its entries newest first too (file order reversed) with kind and source, text and ref, issue, owner, due and
   status; an overdue due is red, a done action dimmed. Each kind has its colour (event plain,
   decision blue, action amber, problem purple, note green; in the pane cyan, yellow, magenta,
@@ -991,7 +995,13 @@ The overview row of a project: stage, objectives, work packages, iteration and e
 the timesheet hours and the time logged today when there are any, high risks, blockers, errors, `notready` and WIP badges; the next report shows only in Needs
 attention, once overdue. A project's form has eight tabs, in this order:
 
-- **Recap** — stage, objectives, tolerances, Needs attention, notes of no work theme.
+- **Recap** — stage, objectives, tolerances, Needs attention, notes of no work theme. Needs
+  attention is three boxes, closed until clicked, each head carrying its count (red when something
+  is late or uncovered): *Unmanaged risks*; *Due activities* (overdue report, iteration and Daily Log
+  actions, then the next 7 days, then the open retro actions); *Issues to manage* (blockers, WIP over
+  the limit, and three groups closed until clicked: in progress but not ready, to triage — no
+  assignee and no milestone — and untouched for 90+ days). The pane lists the same three groups, one
+  count line per issue group.
 - **Board** — a swimlane per work package with a milestone (see Work themes).
 - **Activity** — open milestones, pull requests and issues, with the selection bar.
 - **Team** — the roles as chips on top, then one card per person.

@@ -12,7 +12,8 @@ import { getItemRef } from './repos'
 import { getItemProgress, getMilestonePackage } from './milestones'
 import { getWorkThemes, loadProjects } from './project'
 import type { Forced } from './project'
-import { getAttentionRisks, getRiskResponseLine, getRiskState, isRiskCovered } from './risks'
+import { getCoveredRiskCount, getDaysBetween, getDueActions, getIssueGroups, getUnmanagedRisks, SOON_DAYS, UNTOUCHED_DAYS } from './attention'
+import { getRiskResponseLine, getRiskState, isRiskCovered } from './risks'
 import { getDeskServer } from './server'
 import type { DeskChange } from './server'
 import { toSnapshot } from './snapshot'
@@ -667,21 +668,43 @@ export const register: Register = on => {
     ]
     const tab = chosenView.startsWith('tab:') ? tabs.find(one => `tab:${one.id}` === chosenView) : undefined
 
-    /** Open blocker notes with WP id and short sha, high open risks (red until covered), an overdue report. */
+    /**
+     * Needs attention in three groups, as on the page: unmanaged risks (covered ones only counted), due activities (late in red, then the
+     * next days, then the open retro actions), issues to manage (blockers, WIP over the limit, one count line per issue group).
+     */
     const getAttention = () => {
-      const blockers = getOpenBlockers(p).map(({ wp, sha, text }) => [wp, sha, text])
-      const lines = [
-        ...blockers.map(([wp, sha, text]) => <Text color="red" wrap="truncate-end">{`${wp} ${sha} ${text}`}</Text>),
-        ...getAttentionRisks(p.risks).map(risk => (
-          <Text color={isRiskCovered(risk) ? undefined : 'red'} wrap="truncate-end">{`${risk.id} [${risk.score}] ${risk.title} · ${getRiskState(risk)}`}</Text>
-        )),
+      const today = new Date(state.refreshedAt).toISOString().slice(0, 10)
+      const risks = getUnmanagedRisks(p.risks)
+      const covered = getCoveredRiskCount(p.risks)
+      const due = getDueActions(log, today)
+      const groups = getIssueGroups(p.forgeIssues, today)
+      const dim = (text: string) => <Text dimColor>{text}</Text>
+      const riskLines = [
+        ...risks.map(risk => <Text color="red" wrap="truncate-end">{`${risk.id} [${risk.score}] ${risk.title} · ${getRiskState(risk)}`}</Text>),
+        ...(risks.length ? [] : [dim('No high open risk without an adequate response.')]),
+        ...(covered ? [dim(`${covered} covered ${covered === 1 ? 'risk waits' : 'risks wait'} for your closure`)] : []),
+      ]
+      const dueLines = [
         ...(p.nextReport.isOverdue ? [<Text color="red">{`highlight report overdue (${p.nextReport.due})`}</Text>] : []),
         ...(p.iteration?.isOverdue ? [<Text color="red">{`Iteration ${p.iteration.number} past its end (${p.iteration.end})`}</Text>] : []),
+        ...due.overdue.map(one => (
+          <Text color="red" wrap="truncate-end">{`${one.id} ${one.text}${one.owner ? ` · ${one.owner}` : ''} · due ${one.due} · ${getDaysBetween(one.due, today)} d late`}</Text>
+        )),
+        ...due.soon.map(one => <Text wrap="truncate-end">{`${one.id} ${one.text}${one.owner ? ` · ${one.owner}` : ''} · due ${one.due}`}</Text>),
         ...openActions.map(one => <Text wrap="truncate-end">{`${one.id} ${one.text}${one.issue === null ? '' : ` #${one.issue}`}`}</Text>),
-        ...log.filter(one => one.isOverdue).map(one => <Text color="red" wrap="truncate-end">{`${one.id} ${one.text}${one.owner ? ` · ${one.owner}` : ''} · due ${one.due}`}</Text>),
-        ...getWipLines(p),
       ]
-      return lines.length ? lines : [<Text dimColor>Nothing.</Text>]
+      const issueLines = [
+        ...getOpenBlockers(p).map(({ wp, sha, text }) => <Text color="red" wrap="truncate-end">{`${wp} ${sha} ${text}`}</Text>),
+        ...getWipLines(p),
+        ...(groups.notReady.length ? [<Text>{`${groups.notReady.length} in progress, not ready`}</Text>] : []),
+        ...(groups.toTriage.length ? [<Text>{`${groups.toTriage.length} to triage: no assignee, no milestone`}</Text>] : []),
+        ...(groups.untouched.length ? [<Text>{`${groups.untouched.length} untouched for ${UNTOUCHED_DAYS}+ days`}</Text>] : []),
+      ]
+      return [
+        <Text bold>Unmanaged risks</Text>, ...riskLines,
+        <Text bold>Due activities</Text>, ...(dueLines.length ? dueLines : [dim(`Nothing late or due in the next ${SOON_DAYS} days.`)]),
+        <Text bold>Issues to manage</Text>, ...(issueLines.length ? issueLines : [dim('No blocker, no WIP over the limit, no issue to triage.')]),
+      ]
     }
 
     const recap = (
@@ -710,7 +733,6 @@ export const register: Register = on => {
           ))}
         </Box>
         <Box flexDirection="column">
-          <Text bold>Needs attention</Text>
           {getAttention()}
         </Box>
         {p.unthemedNotes.length > 0 && (
