@@ -95,7 +95,7 @@ class PendingDays(unittest.TestCase):
         self.h.log(at(9, day=MON), at(9, 20, day=MON))
         self.h.log(at(9, day=TODAY.isoformat()), at(10, day=TODAY.isoformat()))
         self.h.write('.pm/timesheets/pm/2026-11.yaml', 'entries:\n  - { date: 2026-11-28, kind: dev, minutes: 30 }\n')
-        self.assertEqual([(d['date'], d['minutes'], [e['ref'] for e in d['events']]) for d in self.pending()], [(TUE, 90, []), (MON, 20, ['#7'])])
+        self.assertEqual([(d['date'], d['minutes'], [e['ref'] for e in d['events']]) for d in self.pending()], [(TUE, 90, []), (MON, 30, ['#7'])])
 
     def test_a_day_in_the_timesheet_lists_only_its_events_and_without_a_login_no_time(self):
         self.h.snapshot(mergedPulls=[{'number': 11, 'title': 'Merged', 'closedAt': MON}])

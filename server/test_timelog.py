@@ -224,7 +224,7 @@ class TimesheetTest(unittest.TestCase):
         self.assertEqual(result['lines'], [
             {'date': DAY, 'ref': '#85', 'wp': 'WP-01', 'kind': 'dev', 'minutes': 90},
             {'date': DAY, 'ref': '#86', 'wp': 'WP-02', 'kind': 'dev', 'minutes': 45},
-            {'date': DAY, 'ref': None, 'wp': None, 'kind': 'desk', 'minutes': 20},
+            {'date': DAY, 'ref': None, 'wp': None, 'kind': 'desk', 'minutes': 30},
         ])
         self.assertEqual((result['login'], result['file']), ('pm', os.path.join('.pm', 'timesheets', 'pm', '2026-11.yaml')))
 
@@ -310,6 +310,104 @@ class TimesheetTest(unittest.TestCase):
             timesheet.write(self.h.root, self.h.home, DAY, timesheet.draft_hash(self.draft()), None, True, self.forge)
         with self.assertRaises(timesheet.TimesheetError):
             timesheet.push(self.h.root, self.h.home, DAY, None, FakeForge(forge='github'))
+
+
+class PresenceTest(unittest.TestCase):
+    """The desk presence (issue #119): the page's pings on a project's board become time on it, below any other time."""
+
+    def setUp(self):
+        self.h = Home()
+        self.forge = FakeForge()
+
+    def tearDown(self):
+        self.h.close()
+
+    def stay(self, start, end, root=None):
+        """The page on a board from `start` to `end`, pinging every minute."""
+        moment = start
+        while moment <= end:
+            timelog.record_presence(self.h.home, root or self.h.root, moment)
+            moment += timedelta(minutes=1)
+
+    def logged(self, day=DAY):
+        return timelog.read_day_file(self.h.home, day)[0]
+
+    def minutes(self):
+        return [(l['ref'], l['kind'], l['minutes']) for l in timesheet.draft(self.h.root, self.h.home, DAY, None, self.forge)['lines']]
+
+    def test_pings_extend_one_interval_open_until_a_silence_closes_it_at_the_last_ping(self):
+        self.stay(at(9), at(9, 20))
+        self.assertEqual(self.logged(), [])
+        open_piece = timelog.read_day(self.h.home, DAY)[0]
+        self.assertEqual([(i['start'], i['end'], i['source']) for i in open_piece], [(at(9), at(9, 20), 'p2kit-presence')])
+        self.assertEqual(self.minutes(), [(None, 'desk', 30)])
+        # Back after a pause longer than the gap: the first stretch goes to the log, a new one opens.
+        self.stay(at(9, 40), at(9, 50))
+        self.assertEqual([(i['start'], i['end']) for i in self.logged()], [(at(9), at(9, 20))])
+        self.assertEqual([(i['start'], i['end']) for i in timelog.read_day(self.h.home, DAY)[0]], [(at(9), at(9, 20)), (at(9, 40), at(9, 50))])
+        timelog.close_stale_presence(self.h.home, at(9, 52))
+        self.assertIsNotNone(timelog.read_presence(self.h.home))
+        timelog.close_stale_presence(self.h.home, at(10))
+        self.assertIsNone(timelog.read_presence(self.h.home))
+        self.assertEqual(len(self.logged()), 2)
+        self.assertEqual(self.minutes(), [(None, 'desk', 30)])
+
+    def test_another_project_closes_the_interval_and_opens_one_there(self):
+        self.stay(at(9), at(9, 10))
+        self.stay(at(9, 11), at(9, 11), root='/elsewhere')
+        self.assertEqual([(i['start'], i['end'], i['project']) for i in self.logged()], [(at(9), at(9, 10), self.h.root)])
+        self.assertEqual(timelog.read_presence(self.h.home)['project'], '/elsewhere')
+
+    def test_a_glance_under_the_daily_threshold_is_dropped(self):
+        self.stay(at(9), at(9, 4))
+        self.stay(at(11), at(11, 3))
+        self.assertEqual(self.minutes(), [(None, 'desk', 15)])
+        os.remove(timelog.presence_path(self.h.home))
+        self.stay(at(14), at(14, 1))
+        os.remove(timelog.presence_path(self.h.home))
+        self.stay(at(15), at(15, 3))
+        self.assertEqual(self.minutes(), [(None, 'desk', 15)])
+        self.assertEqual(timelog.minutes_by_project(self.h.home, DAY, {self.h.root: None}), {self.h.root: 7})
+
+    def test_the_clock_and_any_other_time_win_over_the_presence(self):
+        # The clock on another project, then a Claude turn, then the clock on this one: the presence keeps only the rest.
+        self.h.log(at(9), at(10), None, 'desk', source='p2kit-desk', project='/elsewhere')
+        self.h.log(at(10), at(10, 30), '#85', 'dev', source='other-tool')
+        self.h.log(at(11), at(11, 30), None, 'meeting', source='p2kit-desk')
+        self.stay(at(9), at(11, 30))
+        self.assertEqual(self.minutes(), [('#85', 'dev', 30), (None, 'desk', 30), (None, 'meeting', 30)])
+        self.assertEqual(timelog.minutes_by_project(self.h.home, DAY, {self.h.root: None, '/elsewhere': None}),
+                         {self.h.root: 90, '/elsewhere': 60})
+
+    def test_an_interval_over_midnight_is_cut_into_each_day(self):
+        self.stay(at(23, 50), at(0, 4, '2026-11-27'))
+        timelog.close_presence(self.h.home)
+        self.assertEqual([(i['start'], i['end']) for i in self.logged()], [(at(23, 50), at(0, 0, '2026-11-27'))])
+        self.assertEqual([(i['start'], i['end']) for i in self.logged('2026-11-27')], [(at(0, 0, '2026-11-27'), at(0, 4, '2026-11-27'))])
+
+    def test_the_helper_records_presence_on_a_registered_project_only(self):
+        logs = os.path.join(self.h.home, 'real')
+        self.assertEqual(ds.run_presence(self.h.home, {'project': self.h.root}, logs), {'ok': True})
+        self.assertEqual(timelog.read_presence(logs)['project'], self.h.root)
+        self.assertIsNone(timelog.read_presence(self.h.home))
+        for request in ({'project': self.h.home}, {}, 'x'):
+            with self.assertRaises(ds.ActionError):
+                ds.run_presence(self.h.home, request, logs)
+
+
+class RoundingTest(unittest.TestCase):
+    def test_a_line_is_rounded_up_to_a_quarter_of_an_hour(self):
+        self.assertEqual([timelog.line_minutes(m * 60) for m in (0, 0.4, 1, 14, 15, 16, 44, 46, 95)], [0, 0, 15, 15, 15, 30, 45, 60, 105])
+
+    def test_project_minutes_round_each_line_as_the_timesheet_does(self):
+        h = Home()
+        try:
+            h.log(at(9), at(9, 10), '#85')
+            h.log(at(10), at(10, 20), '#86')
+            h.log(at(11), at(11, 5), None, 'desk', source='p2kit-desk')
+            self.assertEqual(timelog.project_minutes(h.home, DAY, h.root, None), 15 + 30 + 15)
+        finally:
+            h.close()
 
 
 if __name__ == '__main__':

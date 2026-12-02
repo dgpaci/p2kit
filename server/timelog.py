@@ -2,11 +2,13 @@
 
 The time log is a contract between tools: one file per local day, `~/.claude/timelog/<yyyy-mm-dd>.jsonl`, one
 interval per line, `{start, end, remote, ref, kind, source}`. Any tool may append to it (forge-desk records its
-development sessions); p2kit's desk clock appends the PM's own time, and /pm-log reads it to write the timesheets.
+development sessions); p2kit's desk clock appends the PM's own time, the desk page the time it saw the PM on a project's
+board (the presence), and /pm-log reads it to write the timesheets.
 Nothing here commits or touches a project's files. Standard library only.
 """
 
 import json
+import math
 import os
 import re
 import subprocess
@@ -17,8 +19,18 @@ CLOCK_FILE = '.claude/p2kit/clock.json'
 SOURCE = 'p2kit-desk'
 # An interval the PM records after the fact, with /pm-log: their own statement of what they worked on.
 MANUAL_SOURCE = 'p2kit-manual'
-# Where intervals overlap, declared time beats time a tool inferred: a manual entry, then the desk clock, then the rest.
-SOURCE_RANK = {MANUAL_SOURCE: 2, SOURCE: 1}
+# Time the desk page saw the PM on a project's board (issue #119): inferred, never declared.
+PRESENCE_SOURCE = 'p2kit-presence'
+PRESENCE_FILE = '.claude/p2kit/presence.json'
+# The page pings about every minute: a longer silence closes the interval at the last ping.
+PRESENCE_GAP = 3 * 60
+# Less presence than this on a project in a day is a glance at its board: dropped.
+PRESENCE_MIN_SECONDS = 5 * 60
+# Where intervals overlap, declared time beats time a tool inferred: a manual entry, then the desk clock, then the rest,
+# and the desk presence last of all.
+SOURCE_RANK = {MANUAL_SOURCE: 2, SOURCE: 1, PRESENCE_SOURCE: -1}
+# A timesheet line is a whole number of quarters of an hour, rounded up (issue #119); the time log stays raw.
+QUANTUM_MINUTES = 15
 # One line per Claude turn (forge-desk): sessions run in parallel, so these lines are never cut where they overlap,
 # against each other or against the PM's own time; each counts in full on its project and issue.
 PARALLEL_SOURCES = ('forge-desk',)
@@ -99,7 +111,17 @@ def append_interval(home, entry):
 
 
 def read_day(home, day):
-    """The valid intervals of a day's file, each with aware `start` and `end`, and the lines it could not read."""
+    """The valid intervals of a day, each with aware `start` and `end`, and the lines it could not read.
+
+    The day's file, plus the piece of that day of the desk presence still open (not yet in the file).
+    """
+    intervals, errors = read_day_file(home, day)
+    logged = {(one['start'], one.get('project')) for one in intervals if one.get('source') == PRESENCE_SOURCE}
+    intervals += [piece for piece in open_presence(home, day) if (piece['start'], piece['project']) not in logged]
+    return intervals, errors
+
+
+def read_day_file(home, day):
     path = day_path(home, day)
     intervals, errors = [], []
     if not os.path.exists(path):
@@ -182,6 +204,84 @@ def start_clock(home, root, ref=None, kind='desk', at=None):
     return clock, stopped
 
 
+# ---------------------------------------------------------------- the desk presence
+
+def presence_path(home):
+    return os.path.join(home, PRESENCE_FILE)
+
+
+def read_presence(home):
+    """The open presence interval `{start, last, project, remote}`, or None."""
+    path = presence_path(home)
+    if not os.path.exists(path):
+        return None
+    with open(path, encoding='utf-8') as handle:
+        try:
+            state = json.load(handle)
+        except ValueError:
+            return None
+    if not isinstance(state, dict):
+        return None
+    try:
+        parse_time(state.get('start')), parse_time(state.get('last'))
+    except ValueError:
+        return None
+    return state
+
+
+def presence_pieces(state):
+    """The open presence as time-log entries, from its start to its last ping, cut at midnight."""
+    start, last = parse_time(state['start']), parse_time(state['last'])
+    return [{'start': piece_start, 'end': piece_end, 'remote': state.get('remote'), 'ref': None, 'kind': 'desk',
+             'source': PRESENCE_SOURCE, 'project': state.get('project')} for _, piece_start, piece_end in split_days(start, last)]
+
+
+def open_presence(home, day):
+    """The piece of `day` of the open presence, as read_day gives intervals."""
+    state = read_presence(home)
+    return [piece for piece in presence_pieces(state) if piece['start'].date().isoformat() == day] if state else []
+
+
+def close_presence(home):
+    """Appends the open presence to the time log, cut at midnight (an interval under a minute is dropped), and closes it."""
+    state = read_presence(home)
+    if state is not None:
+        start, last = parse_time(state['start']), parse_time(state['last'])
+        if (last - start).total_seconds() >= MIN_SECONDS:
+            for piece in presence_pieces(state):
+                append_interval(home, {**piece, 'start': iso(piece['start']), 'end': iso(piece['end'])})
+    if os.path.exists(presence_path(home)):
+        os.remove(presence_path(home))
+
+
+def record_presence(home, root, at=None):
+    """The desk page saw the PM on the project's board: extends the open presence to now, or closes it and opens one here.
+
+    The open interval is extended while the pings come from the same project at most PRESENCE_GAP apart; otherwise it goes
+    to the time log ending at its last ping, and a new one starts now. Returns the open interval.
+    """
+    moment = at or now()
+    state = read_presence(home)
+    if state and state.get('project') == root and 0 <= (moment - parse_time(state['last'])).total_seconds() <= PRESENCE_GAP:
+        state['last'] = iso(moment)
+    else:
+        close_presence(home)
+        state = {'start': iso(moment), 'last': iso(moment), 'project': root, 'remote': project_remote(root)}
+    path = presence_path(home)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + '.tmp', 'w', encoding='utf-8') as handle:
+        json.dump(state, handle)
+    os.replace(path + '.tmp', path)
+    return state
+
+
+def close_stale_presence(home, at=None):
+    """Closes the open presence when its last ping is older than PRESENCE_GAP: the page went quiet."""
+    state = read_presence(home)
+    if state and ((at or now()) - parse_time(state['last'])).total_seconds() > PRESENCE_GAP:
+        close_presence(home)
+
+
 def add_interval(home, root, start, end, ref=None, kind='desk', at=None):
     """Records a past interval on a project or an issue of it (`#<n>`), cut at midnight; returns the intervals written.
 
@@ -225,7 +325,8 @@ def winner(intervals, active):
 def resolve_day(intervals, day):
     """Cuts the day's intervals where they overlap and gives each piece to one interval.
 
-    Only the PM's own time is cut: a Claude turn (PARALLEL_SOURCES) keeps its whole length, whatever runs beside it.
+    Only the PM's own time is cut: a Claude turn (PARALLEL_SOURCES) keeps its whole length, whatever runs beside it. The desk
+    presence of a project under PRESENCE_MIN_SECONDS on the day is dropped afterwards (drop_glances).
     Returns the seconds per interval index, and the overlaps as `{from, to, kept, dropped}` (minutes on the dropped ones).
     """
     start_of_day, end_of_day = day_bounds(day)
@@ -244,7 +345,24 @@ def resolve_day(intervals, day):
         seconds[kept] = seconds.get(kept, 0) + (right - left).total_seconds()
         if len(active) > 1:
             overlaps.append({'from': iso(left), 'to': iso(right), 'kept': kept, 'dropped': [index for index in active if index != kept]})
-    return seconds, overlaps
+    return drop_glances(intervals, seconds), overlaps
+
+
+def drop_glances(intervals, seconds):
+    """The resolved seconds without the presence of a project whose presence on the day is under PRESENCE_MIN_SECONDS."""
+    where = lambda one: one.get('remote') or one.get('project')
+    presence = {}
+    for index, spent in seconds.items():
+        if intervals[index].get('source') == PRESENCE_SOURCE:
+            presence[where(intervals[index])] = presence.get(where(intervals[index]), 0) + spent
+    return {index: spent for index, spent in seconds.items()
+            if intervals[index].get('source') != PRESENCE_SOURCE or presence[where(intervals[index])] >= PRESENCE_MIN_SECONDS}
+
+
+def line_minutes(seconds):
+    """The minutes of a timesheet line: under half a minute nothing, else rounded up to a quarter of an hour, 15 at least."""
+    minutes = round(seconds / 60)
+    return math.ceil(minutes / QUANTUM_MINUTES) * QUANTUM_MINUTES if minutes else 0
 
 
 def project_totals(intervals, seconds, root, remote):
@@ -262,17 +380,19 @@ def project_minutes(home, day, root, remote):
     """The minutes a timesheet would get for the project on `day`: its resolved time, each line rounded as /pm-log writes it."""
     intervals, _ = read_day(home, day)
     seconds, _ = resolve_day(intervals, day)
-    return sum(round(spent / 60) for spent in project_totals(intervals, seconds, root, remote).values())
+    return sum(line_minutes(spent) for spent in project_totals(intervals, seconds, root, remote).values())
 
 
 def minutes_by_project(home, day, remotes):
-    """The minutes logged on `day` per project path; `remotes` maps each project path to its normalized origin or None."""
+    """The minutes logged on `day` per project path, resolved as a timesheet counts them but not rounded; `remotes` maps
+    each project path to its normalized origin or None."""
     intervals, _ = read_day(home, day)
+    seconds, _ = resolve_day(intervals, day)
     totals = {}
     for path, remote in remotes.items():
-        seconds = sum((one['end'] - one['start']).total_seconds() for one in intervals if belongs(one, path, remote))
-        if seconds:
-            totals[path] = round(seconds / 60)
+        spent = sum(project_totals(intervals, seconds, path, remote).values())
+        if round(spent / 60):
+            totals[path] = round(spent / 60)
     return totals
 
 

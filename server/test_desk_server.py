@@ -996,13 +996,13 @@ class Timesheet(unittest.TestCase):
     def test_show_drafts_and_writes_nothing_then_write_takes_the_drafts_hash(self):
         draft, changed = self.run_op(op='show')
         self.assertEqual(changed, '')
-        self.assertEqual([(line['ref'], line['kind'], line['minutes']) for line in draft['lines']], [('#7', 'dev', 50)])
+        self.assertEqual([(line['ref'], line['kind'], line['minutes']) for line in draft['lines']], [('#7', 'dev', 60)])
         self.assertFalse(os.path.exists(os.path.join(self.p.root, draft['file'])))
         with self.assertRaisesRegex(ds.ActionError, 'the time log changed since the draft'):
             self.run_op(op='write', hash='0' * 64)
         written, changed = self.run_op(op='write', hash=draft['hash'])
         self.assertEqual((written['written'], changed), (1, 'pm'))
-        self.assertIn(f"date: {self.day}, ref: '#7', kind: dev, minutes: 50", self.p.read(draft['file']))
+        self.assertIn(f"date: {self.day}, ref: '#7', kind: dev, minutes: 60", self.p.read(draft['file']))
 
     def test_refused_requests(self):
         cases = ((dict(op='delete'), 'op must be'), (dict(op='show', date='30/11'), 'yyyy-mm-dd'),

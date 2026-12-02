@@ -112,10 +112,12 @@ user's timesheet only after its own OK, and commits nothing.
    python3 <plugin root>/server/timesheet.py show --project "$(git rev-parse --show-toplevel)" --date <day>
    ```
 
-   It prints JSON: `lines` (per issue and kind, with `wp` and `minutes`), `overlaps` it resolved
+   It prints JSON: `lines` (per issue and kind, with `wp` and `minutes`, each line rounded up to a
+   quarter of an hour, 15 at least, while the time log stays raw), `overlaps` it resolved
    in the PM's own time (declared time keeps it first — an entry recorded after the fact, then the
-   desk clock — then an interval on an issue over one on the project, then the latest started; a
-   Claude turn of forge-desk is never cut, so parallel sessions each count in full),
+   desk clock — then any other source, the desk presence last; then an interval on an issue over one
+   on the project, then the latest started; a Claude turn of forge-desk is never cut, so parallel
+   sessions each count in full; a project's desk presence under 5 minutes in the day is dropped),
    `errors` (unreadable lines of the log), `clockRunning`, `existing` (lines of that day already in
    the timesheet), `file`, `login`, `forge` and `hash`. `error` instead → report it and skip the time.
    - No `lines` → say there is no time logged for the project on that day, and stop here.
@@ -124,7 +126,8 @@ user's timesheet only after its own OK, and commits nothing.
      then run `show` again. A clock started on a later day, as today's clock is for yesterday,
      leaves `clockRunning` false: write the day and let the clock run.
    - Show the lines as hours and minutes with their issue and work package, a line on the
-     overlaps when there are any, the total, and the file they go to. A line without `wp` stays
+     overlaps when there are any, the total, and the file they go to; say that each line is
+     rounded up to 15 minutes. A line without `wp` stays
      on the project. `existing` not empty → say the day is already in the timesheet and that
      writing replaces it. Say, when `forge` is `forgejo`, that the issue lines will also be added
      to the issues' tracked times on Forgejo; on GitHub the time stays in the timesheet.
