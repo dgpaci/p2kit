@@ -98,7 +98,7 @@ user's timesheet only after its own OK, and commits nothing.
    ```
 
    (`--minutes <n>` in place of `--to`). It appends the interval to the time log with
-   `source: p2kit-manual`, where it keeps the time over any interval it overlaps. `error` → report
+   `source: p2kit-manual`, where it keeps the time over any of the PM's own intervals it overlaps. `error` → report
    it as it is. Then go on with `show` for that day, which now holds it.
 
    ```bash
@@ -106,8 +106,9 @@ user's timesheet only after its own OK, and commits nothing.
    ```
 
    It prints JSON: `lines` (per issue and kind, with `wp` and `minutes`), `overlaps` it resolved
-   (declared time keeps it first — an entry recorded after the fact, then the desk clock — then an
-   interval on an issue over one on the project, then the latest started),
+   in the PM's own time (declared time keeps it first — an entry recorded after the fact, then the
+   desk clock — then an interval on an issue over one on the project, then the latest started; a
+   Claude turn of forge-desk is never cut, so parallel sessions each count in full),
    `errors` (unreadable lines of the log), `clockRunning`, `existing` (lines of that day already in
    the timesheet), `file`, `login`, `forge` and `hash`. `error` instead → report it and skip the time.
    - No `lines` → say there is no time logged for the project on that day, and stop here.

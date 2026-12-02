@@ -19,6 +19,9 @@ SOURCE = 'p2kit-desk'
 MANUAL_SOURCE = 'p2kit-manual'
 # Where intervals overlap, declared time beats time a tool inferred: a manual entry, then the desk clock, then the rest.
 SOURCE_RANK = {MANUAL_SOURCE: 2, SOURCE: 1}
+# One line per Claude turn (forge-desk): sessions run in parallel, so these lines are never cut where they overlap,
+# against each other or against the PM's own time; each counts in full on its project and issue.
+PARALLEL_SOURCES = ('forge-desk',)
 KINDS = ('dev', 'desk', 'meeting')
 # The desk clock records the PM's own time: development sessions are recorded by the tool that runs them.
 CLOCK_KINDS = ('desk', 'meeting')
@@ -108,7 +111,9 @@ def read_day(home, day):
             try:
                 entry = json.loads(line)
                 start, end = parse_time(entry['start']), parse_time(entry['end'])
-                if end <= start:
+                if end == start:
+                    continue
+                if end < start:
                     raise ValueError('end before start')
                 ref = entry.get('ref')
                 if ref is not None and not (isinstance(ref, str) and re.match(r'^(PR )?#\d+$', ref)):

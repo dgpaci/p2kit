@@ -13,7 +13,8 @@ hash of that draft; `write` writes the same lines to `.pm/timesheets/<login>/<yy
 still has that hash; `push` adds the day's issue lines to the issues' tracked times on Forgejo and marks them sent;
 `add` records a past interval (time the desk clock missed) in the time log, with source `p2kit-manual`, for `show` to
 pick up like any other.
-The time log is read across every project, so time counted on one project is never counted again on another.
+The time log is read across every project, so the PM's own time counted on one project is never counted again on
+another; Claude's turns (forge-desk) run in parallel and each counts in full.
 Standard library only; nothing is committed.
 """
 
@@ -51,15 +52,19 @@ def winner(intervals, active):
 def resolve_day(intervals, day):
     """Cuts the day's intervals where they overlap and gives each piece to one interval.
 
+    Only the PM's own time is cut: a Claude turn (timelog.PARALLEL_SOURCES) keeps its whole length, whatever runs beside it.
     Returns the seconds per interval index, and the overlaps as `{from, to, kept, dropped}` (minutes on the dropped ones).
     """
     start_of_day, end_of_day = timelog.day_bounds(day)
     clipped = [(index, max(one['start'], start_of_day), min(one['end'], end_of_day)) for index, one in enumerate(intervals)]
     clipped = [piece for piece in clipped if piece[1] < piece[2]]
-    cuts = sorted({moment for _, start, end in clipped for moment in (start, end)})
-    seconds, overlaps = {}, []
+    parallel = {index for index, one in enumerate(intervals) if one.get('source') in timelog.PARALLEL_SOURCES}
+    seconds = {index: (end - start).total_seconds() for index, start, end in clipped if index in parallel}
+    own = [piece for piece in clipped if piece[0] not in parallel]
+    cuts = sorted({moment for _, start, end in own for moment in (start, end)})
+    overlaps = []
     for left, right in zip(cuts, cuts[1:]):
-        active = [index for index, start, end in clipped if start <= left and end >= right]
+        active = [index for index, start, end in own if start <= left and end >= right]
         if not active:
             continue
         kept = winner(intervals, active)

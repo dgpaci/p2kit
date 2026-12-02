@@ -109,6 +109,12 @@ class TimelogTest(unittest.TestCase):
         intervals, errors = timelog.read_day(self.h.home, DAY)
         self.assertEqual((len(intervals), len(errors)), (1, 1))
 
+    def test_a_zero_length_turn_is_skipped_without_an_error(self):
+        self.h.log(at(9), at(9))
+        self.h.log(at(10), at(9))
+        intervals, errors = timelog.read_day(self.h.home, DAY)
+        self.assertEqual((intervals, [e.split(': ', 1)[1] for e in errors]), ([], ['end before start']))
+
     def test_the_helper_starts_and_stops_the_clock_of_a_registered_project_only(self):
         state = ds.run_clock(self.h.home, {'op': 'start', 'project': self.h.root, 'ref': '#85'})
         self.assertEqual((state['clock']['project'], state['clock']['ref']), (self.h.root, '#85'))
@@ -225,26 +231,34 @@ class TimesheetTest(unittest.TestCase):
     def test_declared_time_wins_an_overlap_a_manual_entry_before_the_clock(self):
         self.h.log(at(14), at(17), None, 'desk', source='p2kit-manual')
         self.h.log(at(14, 30), at(15, 30), None, 'desk', source='p2kit-desk', project='/elsewhere')
-        self.h.log(at(15), at(16), '#7', project='/elsewhere')
-        self.h.log(at(16, 30), at(17, 30), '#85')
+        self.h.log(at(15), at(16), None, 'meeting', source='p2kit-desk')
         result = self.draft()
-        self.assertEqual([(l['ref'], l['minutes']) for l in result['lines']], [('#85', 30), (None, 180)])
+        self.assertEqual([(l['kind'], l['minutes']) for l in result['lines']], [('desk', 180)])
         intervals, _ = timelog.read_day(self.h.home, DAY)
         seconds, _ = timesheet.resolve_day(intervals, DAY)
-        self.assertEqual(seconds.get(1), None)
-        self.h.log(at(18), at(19), None, 'desk', source='p2kit-desk', project='/elsewhere')
-        self.h.log(at(18, 30), at(19, 30), '#7', project='/elsewhere')
-        intervals, _ = timelog.read_day(self.h.home, DAY)
-        seconds, _ = timesheet.resolve_day(intervals, DAY)
-        self.assertEqual((seconds[4], seconds[5]), (3600, 1800))
+        self.assertEqual((seconds.get(1), seconds.get(2)), (None, None))
 
-    def test_overlapping_time_counts_once_an_issue_first_across_projects(self):
+    def test_the_pm_time_counts_once_an_issue_first_then_the_latest_started(self):
+        self.h.log(at(9), at(10), None, 'desk', source='p2kit-desk')
+        self.h.log(at(9, 30), at(10, 30), '#85', 'desk', source='p2kit-desk')
+        self.h.log(at(10, 15), at(10, 45), None, 'desk', source='p2kit-desk', project='/elsewhere')
+        result = self.draft()
+        self.assertEqual([(l['ref'], l['minutes']) for l in result['lines']], [('#85', 60), (None, 30)])
+        self.assertEqual(len(result['overlaps']), 2)
+
+    def test_parallel_claude_turns_each_count_in_full(self):
+        # Two sessions on the project and one elsewhere, all at once, beside the desk clock: no turn is cut.
         self.h.log(at(9), at(10), None, 'dev')
         self.h.log(at(9, 30), at(10, 30), '#85')
+        self.h.log(at(9, 45), at(10, 15), '#85')
         self.h.log(at(10, 15), at(10, 45), '#7', project='/elsewhere')
+        self.h.log(at(9), at(11), None, 'desk', source='p2kit-desk')
         result = self.draft()
-        self.assertEqual([(l['ref'], l['minutes']) for l in result['lines']], [('#85', 45), (None, 30)])
-        self.assertEqual(len(result['overlaps']), 2)
+        self.assertEqual([(l['ref'], l['kind'], l['minutes']) for l in result['lines']],
+                         [('#85', 'dev', 90), (None, 'desk', 120), (None, 'dev', 60)])
+        self.assertEqual(result['overlaps'], [])
+        intervals, _ = timelog.read_day(self.h.home, DAY)
+        self.assertEqual(timesheet.resolve_day(intervals, DAY)[0][3], 1800)
 
     def test_intervals_match_the_project_by_its_origin(self):
         self.h.log(at(9), at(10), '#85', remote=REMOTE, project='/a/worktree')
