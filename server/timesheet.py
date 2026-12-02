@@ -28,50 +28,14 @@ from datetime import timedelta
 
 import desk_server as ds
 import timelog
+from catchup import line_date, timesheet_path
 
-TIMESHEETS = os.path.join('.pm', 'timesheets')
 LOGIN = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,38}$')
-LINE_DATE = re.compile(r'\bdate:\s*([0-9]{4}-[0-9]{2}-[0-9]{2})\b')
 HEADER = '# Time crystallized by /pm-log from the local time log (docs/pm-schema.md → Timesheets).\nentries:\n'
 
 
 class TimesheetError(Exception):
     """A refused request: the message is shown to the user as it is."""
-
-
-def winner(intervals, active):
-    """Of the intervals running at once (indexes), the one the time goes to.
-
-    Declared time first (a manual entry, then the desk clock: timelog.SOURCE_RANK), then one on an issue before one on the
-    project, then the latest started.
-    """
-    return max(active, key=lambda index: (timelog.SOURCE_RANK.get(intervals[index].get('source'), 0),
-                                          intervals[index].get('ref') is not None, intervals[index]['start'], index))
-
-
-def resolve_day(intervals, day):
-    """Cuts the day's intervals where they overlap and gives each piece to one interval.
-
-    Only the PM's own time is cut: a Claude turn (timelog.PARALLEL_SOURCES) keeps its whole length, whatever runs beside it.
-    Returns the seconds per interval index, and the overlaps as `{from, to, kept, dropped}` (minutes on the dropped ones).
-    """
-    start_of_day, end_of_day = timelog.day_bounds(day)
-    clipped = [(index, max(one['start'], start_of_day), min(one['end'], end_of_day)) for index, one in enumerate(intervals)]
-    clipped = [piece for piece in clipped if piece[1] < piece[2]]
-    parallel = {index for index, one in enumerate(intervals) if one.get('source') in timelog.PARALLEL_SOURCES}
-    seconds = {index: (end - start).total_seconds() for index, start, end in clipped if index in parallel}
-    own = [piece for piece in clipped if piece[0] not in parallel]
-    cuts = sorted({moment for _, start, end in own for moment in (start, end)})
-    overlaps = []
-    for left, right in zip(cuts, cuts[1:]):
-        active = [index for index, start, end in own if start <= left and end >= right]
-        if not active:
-            continue
-        kept = winner(intervals, active)
-        seconds[kept] = seconds.get(kept, 0) + (right - left).total_seconds()
-        if len(active) > 1:
-            overlaps.append({'from': timelog.iso(left), 'to': timelog.iso(right), 'kept': kept, 'dropped': [index for index in active if index != kept]})
-    return seconds, overlaps
 
 
 def label(interval):
@@ -137,15 +101,9 @@ def draft(root, home, day, login=None, forge=None):
     login = get_login(forge, login)
     intervals, errors = timelog.read_day(home, day)
     remote = timelog.project_remote(root)
-    seconds, overlaps = resolve_day(intervals, day)
+    seconds, overlaps = timelog.resolve_day(intervals, day)
     links = wp_links(root)
-    totals = {}
-    for index, spent in seconds.items():
-        one = intervals[index]
-        if not timelog.belongs(one, root, remote):
-            continue
-        key = (one.get('ref'), one.get('kind', 'dev'))
-        totals[key] = totals.get(key, 0) + spent
+    totals = timelog.project_totals(intervals, seconds, root, remote)
     lines = []
     for (ref, kind), spent in sorted(totals.items(), key=lambda item: (item[0][0] is None, item[0][0] or '', item[0][1])):
         minutes = round(spent / 60)
@@ -179,19 +137,10 @@ def draft_hash(result):
     return hashlib.sha256(json.dumps(result['lines'], sort_keys=True).encode()).hexdigest()
 
 
-def timesheet_path(root, login, day):
-    return os.path.join(root, TIMESHEETS, login, day[:7] + '.yaml')
-
-
 def day_lines(path, day):
     if not os.path.exists(path):
         return []
     return [line for line in ds.read_text(path).splitlines(keepends=True) if line_date(line) == day]
-
-
-def line_date(line):
-    match = LINE_DATE.search(line) if line.lstrip().startswith('- {') else None
-    return match.group(1) if match else None
 
 
 def render(line):

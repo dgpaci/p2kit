@@ -14,23 +14,28 @@ user's timesheet only after its own OK, and commits nothing.
 
 1. Read `.pm/project.yaml` (`code`, the people of `roles`) and `.pm/registers/daily-log.yaml` if it
    exists. The **day** is today, unless the user names another.
-2. **Forge events of the day.** Read `~/.claude/p2kit/desk.json` and take the entry of `projects`
-   whose `path` equals `git rev-parse --show-toplevel` (no snapshot, or the repo not in it → say so
-   in one line and skip this step; `refreshedAt` older than 10 minutes → say so, and suggest
-   `/pm-desk` before going on). The events are, in this order:
-   - `issue opened` — `forgeIssues` with `createdAt` equal to the day;
-   - `issue closed` — `flow.closedIssues` with `closedAt` equal to the day;
-   - `pull request opened` — `forgePulls` with `createdAt` equal to the day;
-   - `pull request merged` — `flow.mergedPulls` with `closedAt` equal to the day.
+2. **Forge events of the day.** The helper reads them from the desk's snapshot and leaves out those
+   the Daily Log already holds — never pick them by hand. From the repo, with the plugin root two
+   levels up from this skill's folder:
 
-   Each is one entry `kind: event, source: forge, text: '<event>: <title>', ref: '#<n>'`, the ref
-   `'<repo>#<n>'` when the item carries `repo` (a cross-repo project). Leave out an event whose
-   pair (event, ref) is already logged on the same day — a forge entry with that `ref` whose text
-   starts with the same `<event>:` — so running the skill twice adds nothing twice, while an
-   issue logged as opened earlier in the day still gets its `issue closed` (and a pull request
-   its `pull request merged`). The snapshot's days are UTC days, and an item opened and closed on the same day
-   is only in the closed lists: say so when it matters, never guess the missing event. `flow: null`
-   → no forge events.
+   ```bash
+   python3 <plugin root>/server/daylog.py events --project "$(git rev-parse --show-toplevel)" --date <day>
+   ```
+
+   When you were told the snapshot's path (`<home>/.claude/p2kit/desk.json`), add `--home <home>`.
+   It prints `{ date, refreshedAt, events: [{ event, ref, title }] }`, in the order issue opened, issue
+   closed, pull request opened, pull request merged, or `{ error }` (no snapshot, or the repo not in
+   it → say so in one line and skip this step). `refreshedAt` older than 10 minutes → say so, and
+   suggest `/pm-desk` before going on. Each event is one entry `kind: event, source: forge, text:
+   '<event>: <title>', ref: '<ref>'`. An event is left out when its pair (event, ref) is already logged
+   on that day, so running the skill twice adds nothing twice, while an issue logged as opened earlier
+   in the day still gets its `issue closed`. The snapshot's days are UTC days, and an item opened and
+   closed since is only in the closed lists: say so when it matters, never guess the missing event.
+
+   **Days missed.** When the user asks which days they did not log, run `daylog.py pending` with the
+   same `--project` (and `--home`): the past days of the last two weeks with time not in the timesheet
+   (`minutes`) or forge events not in the Daily Log, as the desk's *Days not logged* lists them. Log
+   each day the user picks through this skill, that day as the **day**.
 3. **The user's input**, when given: a text in the message, or a file path (a meeting transcript,
    notes). Read the file; it never goes into `.pm/` and is never quoted at length. Extract one
    line per entry, faithful to what was said, never inferred:

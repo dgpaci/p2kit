@@ -521,6 +521,7 @@ async function redrawFresh(orReload) {
   if (desk.data.refreshedAt === data.refreshedAt) return false
   Object.assign(data, desk.data)
   draw()
+  readCatchUp()
   return true
 }
 let reloadOnClose = false
@@ -1244,6 +1245,7 @@ const riskState = r => !r.responseActions ? 'no response' : r.verdict === 'adequ
 
 // Needs attention: three boxes (unmanaged risks, due activities, issues to manage), closed until clicked so the block stays as short as
 // Tolerances beside it; the head carries the count, red when something is late or uncovered. The pane's copy is hooks/attention.ts.
+// With the helper a fourth box lists the days not logged (daysBox): the pane has no time log to read, so it has no copy of it.
 const SOON_DAYS = 7
 const UNTOUCHED_DAYS = 90
 const addDays = (day, n) => new Date(Date.parse(day + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10)
@@ -1268,6 +1270,78 @@ function attentionBox(key, title, summary, isHot, body) {
 }
 const attentionRow = (main, meta, className = '') => el('div', { className: 'attn-row ' + className }, el('span', {}, ...main), el('span', { className: 'dim', textContent: meta }))
 const attentionEmpty = text => el('div', { className: 'dim attn-row', textContent: text })
+
+// Days not logged (issue #111): the past days whose time on the project has no line in the PM's timesheet, or whose forge events
+// the Daily Log does not hold, as the helper finds them (GET /catchup, server/catchup.py) on load and after each fresh desk.
+// A day opens as proposals, each written on its own Yes: the forge events in one Daily Log write, the time as Close the day writes it.
+let catchUp = {}
+async function readCatchUp() {
+  if (!server) return
+  try { catchUp = (await fetch('/catchup', { cache: 'no-store' }).then(r => r.json())).projects || {} } catch (error) { return }
+  if (!dialogOpen) draw()
+}
+const weekDay = day => { const d = new Date(day + 'T12:00:00'); return d.toLocaleDateString('en', { weekday: 'short' }) + ' ' + d.getDate() }
+const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's')
+const dayText = d => [d.minutes ? minutesText(d.minutes) : '', d.events.length ? plural(d.events.length, 'forge event') : ''].filter(Boolean).join(' and ') + ' not logged'
+function daysBox(p) {
+  if (!canWrite(p)) return null
+  const held = catchUp[p.path] || { days: [] }
+  return attentionBox(p.path + ':days', 'Days not logged', held.days.length ? plural(held.days.length, 'day') : 'none', false, [
+    ...held.days.map(d => el('div', { className: 'attn-row' }, el('span', {}, el('strong', { textContent: weekDay(d.date) + ' ' }), dayText(d)),
+      el('span', {}, el('button', { className: 'act', textContent: 'Catch up…', onclick: () => catchUpDialog(p, d, held.login) })))),
+    held.days.length ? el('div', { className: 'dim attn-foot', textContent: 'The last 14 days: an older one is left to /pm-log.' }) : attentionEmpty('Every day of the last two weeks is logged.'),
+  ])
+}
+// One proposal of a catch-up: Yes writes it through the desk's ordinary paths, No leaves it; nothing is committed.
+function catchUpCard(summary, body, write, doneText) {
+  const yes = el('button', { className: 'primary', textContent: 'Yes, write it' })
+  const no = el('button', { textContent: 'No' })
+  const result = el('p', { className: 'dim' })
+  const card = el('div', { className: 'talk-card' }, el('h3', { textContent: summary }), ...body, el('div', { className: 'dialog-row' }, no, yes), result)
+  no.onclick = () => { card.classList.add('done'); yes.disabled = no.disabled = true; result.textContent = 'Left as it is.' }
+  yes.onclick = async () => {
+    yes.disabled = no.disabled = true
+    result.textContent = 'Writing…'
+    const before = await snapshotTime()
+    let done
+    try { done = await write() } catch (error) {
+      yes.disabled = no.disabled = false
+      return Object.assign(result, { className: 'err', textContent: 'Not written: ' + error.message })
+    }
+    card.classList.add('done')
+    Object.assign(result, { className: 'ok', textContent: doneText(done) + '. Nothing is committed.' })
+    readCatchUp()
+    awaitDesk(before).then(fresh => fresh && redrawFresh(false))
+  }
+  return card
+}
+async function catchUpDialog(p, d, login) {
+  const title = 'Catch up on ' + weekDay(d.date) + ' (' + d.date + ') · ' + p.name
+  const box = openDialog(title, el('p', { className: 'dim', textContent: 'Reading…' }))
+  const cards = []
+  if (d.events.length) {
+    const ask = { kind: 'log-events', project: p.path, date: d.date }
+    try {
+      const answer = await post(ask)
+      cards.push(catchUpCard(answer.preview.summary, previewOf(answer.preview, {}), () => post(Object.assign({ confirm: answer.hash }, ask)), done => 'Done: ' + done.done.join(', ')))
+    } catch (error) { cards.push(el('p', { className: 'err', textContent: 'Forge events: ' + error.message })) }
+  }
+  if (d.minutes) {
+    const ask = { project: p.path, date: d.date, login }
+    try {
+      const draft = await post(Object.assign({ op: 'show' }, ask), '/timesheet')
+      const total = draft.lines.reduce((sum, line) => sum + line.minutes, 0)
+      const body = [tableOf(['Issue', 'Work package', 'Kind', 'Time'], draft.lines.map(line => [line.ref || 'the project', line.wp || '—', line.kind, minutesText(line.minutes)])),
+        el('p', { className: 'dim mono', textContent: '→ ' + draft.file })]
+      const write = () => post(Object.assign({ op: 'write', hash: draft.hash, replace: draft.existing.length > 0 }, ask), '/timesheet')
+      cards.push(draft.clockRunning ? el('div', { className: 'talk-card' }, el('h3', { textContent: 'The time of ' + d.date }), ...body,
+        el('p', { className: 'warn', textContent: 'The clock is running on this project and still adds time to ' + d.date + ': stop or switch it first.' }))
+        : catchUpCard('Write ' + minutesText(total) + ' of ' + d.date + ' to the timesheet', body, write, done => done.written + ' lines written to ' + done.file))
+    } catch (error) { cards.push(el('p', { className: 'err', textContent: 'Time: ' + error.message })) }
+  }
+  fill(box, el('h3', { textContent: title }), ...cards,
+    el('p', { className: 'dim', textContent: 'An issue opened and closed after that day shows only as closed: its opening cannot be read again.' }), buttons(closeButton()))
+}
 
 function attention(p) {
   const today = localDay(new Date(data.refreshedAt))
@@ -1328,7 +1402,7 @@ function attention(p) {
     ...group('untouched', 'Untouched for ' + UNTOUCHED_DAYS + '+ days', groups.untouched, i => i.updatedAt),
     parts.length ? null : attentionEmpty('No blocker, no WIP over the limit, no issue to triage.'),
   ])
-  return [riskBox, dueBox, issueBox]
+  return [riskBox, dueBox, issueBox, daysBox(p)]
 }
 
 // Per objective: ticked or open (struck through when dropped), the work packages naming it and how many are completed.
@@ -1907,6 +1981,7 @@ addEventListener('resize', () => { clearTimeout(tidyTimer); tidyTimer = setTimeo
 
 draw()
 readClock()
+readCatchUp()
 readToken()
 // The page redraws in place on the desk the session wrote, keeping the selections and the filters. An open dialog holds it,
 // and so do a drag in progress and a field being typed in, which a redraw would take the focus from.
