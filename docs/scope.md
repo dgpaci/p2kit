@@ -34,14 +34,14 @@ the PM reads it before it is saved.
 
 | Action | Changes | How |
 |---|---|---|
-| Archive a work package | `status: completed` → `archived` | button, preview, confirm |
-| Mark a work package completed | `status:` → `completed` — a Board decision the PM states | button, explicit confirm |
+| Archive a work package | `status: completed` → `archived`; on the browser page, its milestone closed when open on the forge | button, preview, confirm |
+| Mark a work package completed | `status:` → `completed` — a Board decision the PM states; its milestone closed as for Archive | button, explicit confirm |
 | Place a work package on the roadmap | `horizon:`, `rank:` of a work package, the ranks of its horizon when renumbered | drag and drop in the Work packages tab, preview of every file, confirm |
 | Close / reopen a commit note | `status:` of one note in `commit-notes.yaml` | button, preview, confirm |
 | Link an issue, milestone or branch | `issue:`, `milestone:`, `branch:` of a work package (issues and pull requests named one by one in `items:` go through `/pm-link`) | button, preview, confirm |
 | Group issues and pull requests into a package | a forge milestone, and a new `WP-<nn>.md`; on a cross-repo project only the new file, naming them in `items:` | button, preview of the plan, confirm |
 | Assign / unassign a team member | the assignees of the open issues and pull requests checked on the Team or Activity tab | checkboxes and one *Assign to…* select on top, or a drop on a member; preview before / after, confirm |
-| Give Daily Log actions an owner | `owner:` of the open actions checked in the Daily Log, set to a person of `roles` or `team.people`, or removed | browser page only: checkboxes and *Assign to…* in Registers, preview before / after, confirm |
+| Give Daily Log actions an owner | `owner:` of the open actions checked in the Daily Log, set to a person of `roles` or `team.people`, or removed; an action with `issue:` moves the owner's login on that issue's assignees | browser page only: checkboxes and *Assign to…* in Registers, preview before / after, confirm |
 | Start, switch or stop the clock | the local time log `~/.claude/timelog/` and `~/.claude/p2kit/clock.json` — no project file | browser page only: *⏱ Start clock*, *Switch…*, *Stop*; no preview, the day is reviewed at `/pm-log` |
 | Create an issue | a new forge issue, optionally in a work package's milestone and assigned to a team member | dialog, preview, confirm |
 | Attach an issue or pull request to a work package | the milestone of an open item on the forge: the work package's `milestone:`, created after the work package's title when it has none; on a cross-repo project the item joins the work package's `items:` and the forge is only read | a drop on a work package (drag dock or Board lane), preview old / new milestone, confirm; a checked group goes through *+ work package* |
