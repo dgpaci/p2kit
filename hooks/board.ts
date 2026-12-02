@@ -558,6 +558,17 @@ function actionButton(label, run, fallback) {
 const fileChanges = f => [el('p', { className: 'dim mono', textContent: f.file }),
   ...f.changes.map(c => el('div', { className: 'diff' }, el('div', { className: 'dim', textContent: 'line ' + c.line }),
     c.before ? el('div', { className: 'del', textContent: '- ' + c.before }) : null, c.after ? el('div', { className: 'add', textContent: '+ ' + c.after }) : null))]
+// The forge side of Mark completed and Archive (issue #84): the work package's milestone closed when it is open there.
+const milestoneClose = m => !m ? [] : m.state !== 'open'
+  ? [el('p', { className: 'dim', textContent: 'Milestone ' + m.title + (m.state === 'closed' ? ' is already closed on ' : ' is not on ') + m.forge + ': nothing written there' })]
+  : [el('p', { className: 'dim', textContent: 'On ' + m.forge }),
+    el('div', { className: 'diff' }, el('div', { className: 'del', textContent: '- milestone ' + m.title + ': open' }), el('div', { className: 'add', textContent: '+ milestone ' + m.title + ': closed' })),
+    m.open ? el('p', { className: 'warn', textContent: m.open + (m.open > 1 ? ' open items stay' : ' open item stays') + ' open in it.' }) : null]
+// The forge side of a new owner of Daily Log actions (issue #84): the assignees of the issues the actions link with issue:.
+const ownerAssignees = a => !a ? [] : [el('h3', { textContent: 'Linked issues' + (a.forge ? ' on ' + a.forge : '') }),
+  el('div', { className: 'diff' }, ...a.items.map(i => el('div', {}, el('strong', { textContent: i.ref + ' ' }), i.title, el('span', { className: 'dim', textContent: ' · ' + i.entries.join(', ') }),
+    el('div', { className: 'del', textContent: '- assignees: ' + (i.before.join(', ') || 'none') }), el('div', { className: 'add', textContent: '+ assignees: ' + (i.after.join(', ') || 'none') })))),
+  ...a.skipped.map(i => el('div', { className: 'dim', textContent: i.reason }))]
 // What an action will change: the line before and after, or the plan of a package with the items to move picked here.
 function previewOf(preview, extra) {
   if (preview.kind === 'issue-milestone') return [
@@ -607,7 +618,9 @@ function previewOf(preview, extra) {
   // A drop in the Work packages tab writes one file or, renumbering the horizon, several.
   if (preview.kind === 'wp-place') return preview.files.flatMap(fileChanges)
   if (preview.kind === 'log-owner') return [...fileChanges(preview),
-    preview.skipped.length ? el('div', {}, el('h3', { textContent: 'Left out' }), ...preview.skipped.map(i => el('div', { className: 'dim', textContent: i.reason }))) : null]
+    preview.skipped.length ? el('div', {}, el('h3', { textContent: 'Left out' }), ...preview.skipped.map(i => el('div', { className: 'dim', textContent: i.reason }))) : null,
+    ...ownerAssignees(preview.assignees)]
+  if (preview.kind === 'wp-status') return [...fileChanges(preview), ...milestoneClose(preview.milestone)]
   if (preview.kind !== 'package') return fileChanges(preview)
   const m = preview.milestone
   extra.move = []

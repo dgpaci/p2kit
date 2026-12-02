@@ -57,6 +57,7 @@ FJ_KEYS = 'Library/Application Support/forgejo-cli.forgejo-cli/keys.json'
 TOKEN_HEADER = 'X-P2kit-Token'
 MAX_BODY = 64 * 1024
 FORGE_TIMEOUT = 30
+NO_FORGE = 'the project has no forge origin'
 MAX_TITLE = 200
 MAX_ISSUE_BODY = 20000
 MAX_ASSIGN_MANY = 50
@@ -260,9 +261,8 @@ def person_name(person):
     return NAME_NOTE.sub('', person).strip()
 
 
-def set_log_owner(text, entry_id, owner):
-    """Sets `owner:` of the one open action of the Daily Log (a flow-map line) whose id is entry_id, or removes it when owner
-    is ''; every other field of the line stays as it is. A new owner goes before `due:` or `status:`, else last."""
+def log_line(text, entry_id):
+    """The one flow-map line of the Daily Log whose id is entry_id: (its index, its FLOW_LINE match, its fields)."""
     lines = text.splitlines(keepends=True)
     found = []
     for index, line in enumerate(lines):
@@ -277,7 +277,14 @@ def set_log_owner(text, entry_id, owner):
         raise ActionError(f'{entry_id} not found')
     if len(found) > 1:
         raise ActionError(f'more than one entry is {entry_id}')
-    index, match, fields = found[0]
+    return found[0]
+
+
+def set_log_owner(text, entry_id, owner):
+    """Sets `owner:` of the one open action of the Daily Log (a flow-map line) whose id is entry_id, or removes it when owner
+    is ''; every other field of the line stays as it is. A new owner goes before `due:` or `status:`, else last."""
+    lines = text.splitlines(keepends=True)
+    index, match, fields = log_line(text, entry_id)
     value = {f['key']: f['value'] for f in fields}
     if value.get('kind') != 'action':
         raise ActionError(f'{entry_id} is not an action: only an action has an owner')
@@ -662,6 +669,39 @@ def plan_file_action(root, request):
     return preview, lambda: write_text(path, new_text)
 
 
+def plan_wp_status(root, home, request, forge=None):
+    """Mark completed or Archive: the `status:` line and, when the work package's `milestone:` is open on the forge, that
+    milestone closed (issue #84). A cross-repo project, a work package without `milestone:` or a project with no forge origin
+    writes only the line; a milestone missing on the forge or already closed is shown and left alone."""
+    preview, write = plan_file_action(root, request)
+    title = read_key(read_text(os.path.join(root, preview['file'])), 'milestone')
+    milestone = None
+    if title and project_repos(root) is None:
+        try:
+            forge = forge_for(root, home, '', forge)
+        except ActionError as error:
+            if str(error) != NO_FORGE:
+                raise
+            forge = None
+        if forge:
+            found = next((m for m in forge.milestones() if m.get('title') == title), None)
+            milestone = {'title': title, 'forge': f'{forge.host}/{forge.repo}', 'key': forge.milestone_key(found) if found else None,
+                         'state': found.get('state') if found else 'missing', 'open': (found or {}).get('open_issues') or 0}
+            preview['milestone'] = milestone
+
+    def apply():
+        done = []
+        try:
+            if milestone and milestone['state'] == 'open':
+                forge.call('PATCH', f"repos/{forge.repo}/milestones/{milestone['key']}", {'state': 'closed'})
+                done.append(f'milestone {title} closed')
+            write()
+        except (ActionError, OSError) as error:
+            raise ActionError(f"{error} — done before it: {', '.join(done) or 'nothing'}") from None
+        return done + [f"{request['target']} {request['value']}"]
+    return preview, apply
+
+
 def work_package_files(root):
     """{id: (path, text)} of the project's work packages: the id is the frontmatter's, else the file name's, as the desk reads it."""
     folder = os.path.join(root, '.pm', 'work-packages')
@@ -770,7 +810,7 @@ class Forge:
             result = subprocess.run(['git', '-C', root, 'remote', 'get-url', 'origin'], capture_output=True, text=True, timeout=FORGE_TIMEOUT)
             target = detect_forge(result.stdout.strip()) if result.returncode == 0 else None
             if not target:
-                raise ActionError('the project has no forge origin')
+                raise ActionError(NO_FORGE)
         self.forge, self.host, self.repo, self.home = target['forge'], target['host'], target['repo'], home
 
     def call(self, method, path, body=None):
@@ -991,9 +1031,55 @@ def project_people(root):
     return people
 
 
-def plan_log_owner(root, request):
+def owner_assignees(root, home, text, entry_ids, owner, forge=None):
+    """The forge side of a new owner of Daily Log actions (issue #84): each open issue an action links with `issue:` loses the
+    login of the action's old owner and gains the new owner's, for owners with a login in team.people. Returns the part of the
+    preview ({forge, items, skipped}, None when no action links an issue) and the forges by repo."""
+    logins = {person.lower(): login for login, person in team_logins(root).items()}
+    new = logins.get(owner.lower()) if owner else None
+    cross = project_repos(root) is not None
+    forges, items, skipped = {}, {}, []
+    for entry_id in entry_ids:
+        value = {f['key']: f['value'] for f in log_line(text, entry_id)[2]}
+        issue = (value.get('issue') or '').strip()
+        if not issue:
+            continue
+        old = logins.get(person_name(value.get('owner') or '').lower())
+        if old == new:
+            skipped.append({'ref': entry_id, 'reason': f'{entry_id}: neither owner has a login in team.people, issue {issue} untouched'
+                            if not new else f'{entry_id}: {new} holds it before and after'})
+            continue
+        try:
+            repo, number = to_item(int(issue) if issue.isdigit() else issue, cross)
+            if (repo, number) not in items:
+                if repo not in forges:
+                    forges[repo] = forge_for(root, home, repo, forge)
+                item = forges[repo].call('GET', f'repos/{forges[repo].repo}/issues/{number}')
+                if item.get('state') != 'open':
+                    raise ActionError(f'{item_ref(item, repo)} is closed')
+                before = [a['login'] for a in item.get('assignees') or [] if a.get('login')]
+                items[(repo, number)] = {'ref': item_ref(item, repo), 'number': number, 'title': item.get('title', ''), 'entries': [],
+                                         'before': before, 'after': list(before), **({'repo': repo} if repo else {})}
+        except ActionError as error:
+            skipped.append({'ref': entry_id, 'reason': f'{entry_id}: issue {issue} untouched, {error}'})
+            continue
+        one = items[(repo, number)]
+        one['entries'].append(entry_id)
+        one['after'] = [a for a in one['after'] if not old or a.lower() != old.lower()]
+        one['after'] += [new] if new and new.lower() not in (a.lower() for a in one['after']) else []
+    changed = [one for one in items.values() if one['after'] != one['before']]
+    skipped += [{'ref': ', '.join(one['entries']), 'reason': f"{one['ref']}: its assignees stay as they are"}
+                for one in items.values() if one['after'] == one['before']]
+    if not changed and not skipped:
+        return None, forges
+    where = ', '.join(dict.fromkeys(f'{f.host}/{f.repo}' for f in forges.values()))
+    return {'forge': where, 'items': changed, 'skipped': skipped}, forges
+
+
+def plan_log_owner(root, request, home=None, forge=None):
     """The preview of assigning one person to open actions of the Daily Log, or of removing their owner (owner ''): the lines
-    before and after, and the actions left out with the reason."""
+    before and after, and the actions left out with the reason; with `assignees`, the forge issues the actions link and the
+    assignees they get."""
     ids, owner = request.get('ids'), request.get('owner')
     if not isinstance(ids, list) or not ids or len(ids) > MAX_LOG_OWNER or not all(isinstance(one, str) and ENTRY_ID.match(one) for one in ids):
         raise ActionError(f'pick from 1 to {MAX_LOG_OWNER} actions')
@@ -1017,12 +1103,24 @@ def plan_log_owner(root, request):
             skipped.append({'ref': entry_id, 'reason': str(error)})
     if not changes:
         raise ActionError(f"nothing to {'assign' if owner else 'unassign'}: {'; '.join(s['reason'] for s in skipped)}")
+    assignees, forges = owner_assignees(root, home, text, done, owner, forge)
     done = ', '.join(done)
     preview = {
         'kind': 'log-owner', 'project': root, 'summary': f'Assign {owner} to {done}' if owner else f'Remove the owner of {done}',
         'file': os.path.relpath(path, root), 'fileHash': file_hash(text), 'changes': changes, 'skipped': skipped,
     }
-    return preview, lambda: write_text(path, new_text)
+    if assignees:
+        preview['assignees'] = assignees
+
+    def apply():
+        # The forge first, as the other actions: a failure there leaves the Daily Log as the preview showed it.
+        patched = apply_assign_many({'items': assignees['items']}, forges) if assignees and assignees['items'] else []
+        try:
+            write_text(path, new_text)
+        except OSError as error:
+            raise ActionError(f"{error} — done before it: {', '.join(patched) or 'nothing'}") from None
+        return patched + [f'{os.path.relpath(path, root)} written']
+    return preview, apply
 
 
 REGISTER_ADD = {'log-add': 'daily-log.yaml', 'problem-add': 'issues.yaml', 'risk-add': 'risks.yaml'}
@@ -1478,6 +1576,15 @@ def preview_hash(preview):
 FORGE_WRITES = ('assign', 'assign-many', 'issue-milestone', 'issue-create', 'package', 'wp-attach-milestone')
 
 
+def writes_forge(preview):
+    """Whether applying the preview writes to the forge: its kind always does, or its forge side is not empty (issue #84)."""
+    if preview.get('kind') in FORGE_WRITES:
+        return True
+    if preview.get('kind') == 'wp-status':
+        return (preview.get('milestone') or {}).get('state') == 'open'
+    return bool((preview.get('assignees') or {}).get('items'))
+
+
 def run_action(home, request, forge=None):
     """Preview an action; with `confirm` equal to the preview's hash, apply it.
 
@@ -1518,8 +1625,9 @@ def run_action(home, request, forge=None):
         preview, write = plan_place(root, request)
         apply = lambda: (write(), ['written'])[1]
     elif request.get('kind') == 'log-owner':
-        preview, write = plan_log_owner(root, request)
-        apply = lambda: (write(), ['written'])[1]
+        preview, apply = plan_log_owner(root, request, home, forge)
+    elif request.get('kind') == 'wp-status':
+        preview, apply = plan_wp_status(root, home, request, forge)
     elif request.get('kind') in REGISTER_ADD:
         preview, write = plan_register_add(root, request)
         apply = lambda: (write(), [preview['id'] + ' written'])[1]
@@ -1532,7 +1640,7 @@ def run_action(home, request, forge=None):
         return {'preview': preview, 'hash': digest}, ''
     if confirm != digest:
         raise ActionError('changed since the preview: look at it again')
-    scope = 'forge' if preview.get('kind') in FORGE_WRITES else 'pm'
+    scope = 'forge' if writes_forge(preview) else 'pm'
     return {'applied': True, 'done': apply(), 'summary': preview['summary'], 'scope': scope}, scope
 
 

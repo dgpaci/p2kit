@@ -772,6 +772,126 @@ CROSS = (TEAM.replace('reporting:', 'repos:\n  - { remote: github.com/acme/core,
                       '  - { remote: hub.genro.com/other/app, label: pm }\nreporting:'))
 
 
+class WpStatusMilestone(unittest.TestCase):
+    """Mark completed and Archive close the work package's milestone on the forge when it is open there (issue #84)."""
+
+    def setUp(self):
+        self.p = Project(status='in-progress')
+        self.p.write('.pm/work-packages/WP-01.md', WP.format(status='in-progress').replace('issue: 498\n', 'milestone: Certificates\n'))
+        self.forge = FakeForge([{'number': 3, 'title': 'Certificates', 'state': 'open', 'open_issues': 2}], {})
+
+    def tearDown(self):
+        self.p.temp.cleanup()
+
+    def act(self, value='completed', forge=None):
+        base = {'project': self.p.root, 'kind': 'wp-status', 'target': 'WP-01', 'value': value}
+        answer, _ = ds.run_action(self.p.home, base, forge or self.forge)
+        return answer['preview'], ds.run_action(self.p.home, {**base, 'confirm': answer['hash']}, forge or self.forge)
+
+    def test_completing_closes_the_open_milestone_then_writes_the_status(self):
+        preview, (result, scope) = self.act()
+        self.assertEqual(preview['milestone'], {'title': 'Certificates', 'forge': 'github.com/o/r', 'key': 3, 'state': 'open', 'open': 2})
+        self.assertEqual(self.forge.calls[-1], ('PATCH', 'repos/o/r/milestones/3', {'state': 'closed'}))
+        self.assertEqual((result['done'], scope), (['milestone Certificates closed', 'WP-01 completed'], 'forge'))
+        self.assertIn('status: completed', self.p.read('.pm/work-packages/WP-01.md'))
+
+    def test_archiving_closes_a_milestone_still_open(self):
+        self.p.write('.pm/work-packages/WP-01.md', self.p.read('.pm/work-packages/WP-01.md').replace('in-progress', 'completed', 1))
+        _, (result, _) = self.act('archived')
+        self.assertEqual(result['done'], ['milestone Certificates closed', 'WP-01 archived'])
+
+    def test_a_closed_or_missing_milestone_is_shown_and_left_alone(self):
+        for milestones, state in (([{'number': 3, 'title': 'Certificates', 'state': 'closed', 'open_issues': 0}], 'closed'), ([], 'missing')):
+            with self.subTest(state):
+                self.tearDown()
+                self.setUp()
+                forge = FakeForge(milestones, {})
+                preview, (result, scope) = self.act(forge=forge)
+                self.assertEqual((preview['milestone']['state'], scope, result['done']), (state, 'pm', ['WP-01 completed']))
+                self.assertFalse([c for c in forge.calls if c[0] == 'PATCH'])
+
+    def test_no_milestone_or_no_forge_origin_writes_only_the_status(self):
+        self.p.write('.pm/work-packages/WP-01.md', WP.format(status='in-progress'))
+        preview, (_, scope) = self.act()
+        self.assertNotIn('milestone', preview)
+        self.assertEqual((self.forge.calls, scope), ([], 'pm'))
+        self.tearDown()
+        self.setUp()
+        base = {'project': self.p.root, 'kind': 'wp-status', 'target': 'WP-01', 'value': 'completed'}
+        self.assertNotIn('milestone', ds.run_action(self.p.home, base)[0]['preview'])
+
+    def test_a_milestone_closed_on_the_forge_after_the_preview_is_refused(self):
+        base = {'project': self.p.root, 'kind': 'wp-status', 'target': 'WP-01', 'value': 'completed'}
+        answer, _ = ds.run_action(self.p.home, base, self.forge)
+        self.forge.ms[0]['state'] = 'closed'
+        with self.assertRaisesRegex(ds.ActionError, 'changed since the preview'):
+            ds.run_action(self.p.home, {**base, 'confirm': answer['hash']}, self.forge)
+        self.assertIn('status: in-progress', self.p.read('.pm/work-packages/WP-01.md'))
+
+
+class LogOwnerForge(unittest.TestCase):
+    """A new owner of Daily Log actions linked to a forge issue with `issue:` is mirrored in the issue's assignees (issue #84)."""
+
+    def setUp(self):
+        self.p = Project()
+        self.p.write('.pm/project.yaml', PEOPLE)
+        self.p.write('.pm/registers/daily-log.yaml', LOG + (
+            '  - { id: D-006, date: 2026-11-06, kind: action, source: manual, text: fix it, owner: Davide Paci, issue: 41, status: open }\n'
+            '  - { id: D-007, date: 2026-11-06, kind: action, source: manual, text: test it, owner: Roberta, issue: 42, status: open }\n'
+            '  - { id: D-008, date: 2026-11-06, kind: action, source: manual, text: ship it, issue: 43, status: open }\n'))
+        self.forge = FakeForge([], {
+            41: {'number': 41, 'title': 'Fix', 'state': 'open', 'assignees': [{'login': 'other'}, {'login': 'dgpaci'}]},
+            42: {'number': 42, 'title': 'Test', 'state': 'open', 'assignees': []},
+            43: {'number': 43, 'title': 'Ship', 'state': 'closed', 'assignees': []},
+        })
+
+    def tearDown(self):
+        self.p.temp.cleanup()
+
+    def act(self, **request):
+        base = {'project': self.p.root, 'kind': 'log-owner', **request}
+        answer, _ = ds.run_action(self.p.home, base, self.forge)
+        return answer['preview'], ds.run_action(self.p.home, {**base, 'confirm': answer['hash']}, self.forge)
+
+    def patches(self):
+        return [c for c in self.forge.calls if c[0] == 'PATCH']
+
+    def test_the_old_owners_login_leaves_and_the_new_ones_joins(self):
+        preview, (result, scope) = self.act(ids=['D-006', 'D-007'], owner='Eva Neri')
+        self.assertEqual([(i['ref'], i['entries'], i['before'], i['after']) for i in preview['assignees']['items']],
+                         [('#41', ['D-006'], ['other', 'dgpaci'], ['other', 'eneri']), ('#42', ['D-007'], [], ['eneri'])])
+        self.assertEqual(self.patches(), [('PATCH', 'repos/o/r/issues/41', {'assignees': ['other', 'eneri']}),
+                                          ('PATCH', 'repos/o/r/issues/42', {'assignees': ['eneri']})])
+        self.assertEqual((result['done'][-1], scope), ('.pm/registers/daily-log.yaml written', 'forge'))
+        self.assertIn('owner: Eva Neri, issue: 41', self.p.read('.pm/registers/daily-log.yaml'))
+
+    def test_removing_the_owner_unassigns_their_login(self):
+        self.act(ids=['D-006'], owner='')
+        self.assertEqual(self.patches(), [('PATCH', 'repos/o/r/issues/41', {'assignees': ['other']})])
+
+    def test_owners_without_a_login_and_closed_issues_leave_the_forge_alone(self):
+        preview, (_, scope) = self.act(ids=['D-007'], owner='Finizio')
+        self.assertEqual([s['reason'] for s in preview['assignees']['skipped']], ['D-007: neither owner has a login in team.people, issue 42 untouched'])
+        self.assertEqual((preview['assignees']['items'], scope), ([], 'pm'))
+        preview, (_, scope) = self.act(ids=['D-008'], owner='Eva Neri')
+        self.assertEqual([s['reason'] for s in preview['assignees']['skipped']], ['D-008: issue 43 untouched, #43 is closed'])
+        self.assertEqual((self.patches(), scope), ([], 'pm'))
+        self.assertIn('text: ship it, issue: 43, owner: Eva Neri, status: open', self.p.read('.pm/registers/daily-log.yaml'))
+
+    def test_actions_without_an_issue_read_nothing_on_the_forge(self):
+        preview, _ = self.act(ids=['D-003'], owner='Eva Neri')
+        self.assertNotIn('assignees', preview)
+        self.assertEqual(self.forge.calls, [])
+
+    def test_a_change_of_the_assignees_after_the_preview_is_refused(self):
+        base = {'project': self.p.root, 'kind': 'log-owner', 'ids': ['D-007'], 'owner': 'Eva Neri'}
+        answer, _ = ds.run_action(self.p.home, base, self.forge)
+        self.forge.items[42]['assignees'] = [{'login': 'eneri'}]
+        with self.assertRaisesRegex(ds.ActionError, 'changed since the preview'):
+            ds.run_action(self.p.home, {**base, 'confirm': answer['hash']}, self.forge)
+        self.assertEqual(self.patches(), [])
+
+
 class CrossRepo(unittest.TestCase):
     """A project listing repos: (issue #89): each action works on the item's own repo, never on the origin."""
 

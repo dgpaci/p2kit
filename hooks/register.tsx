@@ -184,6 +184,11 @@ async function editFromPane($: EngineInterface, path: string, summary: string, e
   await reloadAfterWrite($)
 }
 
+/** The pane writes no forge: a work package's milestone stays open when it is completed or archived here (issue #84). */
+function getMilestoneNote(milestone: string | null | undefined, lead = ''): string {
+  return milestone ? `${lead}The pane does not write the forge: milestone ${milestone} stays open; Mark completed or Archive on the browser page closes it.` : ''
+}
+
 const HORIZON_CHOICES = [['Now', 'now'], ['Next', 'next'], ['Later', 'later'], ['Off the roadmap', '']] as const
 
 /**
@@ -755,11 +760,12 @@ export const register: Register = on => {
           <Box flexDirection="row" columnGap={1}>
             <Text dimColor>{status}</Text>
             {status === 'completed' && (
-              <Button key={`archive:${id}`} plain onPress={() => void editFromPane($, path, `Archive ${id}`, text => setWpStatus(text, id, 'archived'))}>Archive</Button>
+              <Button key={`archive:${id}`} plain onPress={() => void editFromPane($, path, `Archive ${id}`, text => setWpStatus(text, id, 'archived'), getMilestoneNote(one.milestone))}>Archive</Button>
             )}
             {(status === 'in-progress' || status === 'authorized') && (
               <Button key={`complete:${id}`} plain onPress={() =>
-                void editFromPane($, path, `Mark ${id} completed`, text => setWpStatus(text, id, 'completed'), 'A decision of the Project Board: apply only if the Board has taken it.')}>
+                void editFromPane($, path, `Mark ${id} completed`, text => setWpStatus(text, id, 'completed'),
+                  `A decision of the Project Board: apply only if the Board has taken it.${getMilestoneNote(one.milestone, ' ')}`)}>
                 Mark completed
               </Button>
             )}

@@ -697,6 +697,11 @@ entries:
   line — replaced in place, added before `due:` or `status:` (else last), or removed — and leaves
   out, with the reason, an entry that is no open action or already has that owner. An entry not
   written as one flow-map line is refused. The checks survive the page's redraw.
+- An action with `issue:` (a number; `repo#<n>` on a cross-repo project) mirrors its owner on that issue (issue #84): the
+  preview reads it and adds `assignees: { forge, items, skipped }`, each item with the actions linking it and its assignees
+  before and after — the old owner's login removed, the new owner's added, the logins of `team.people`. Left out, with the
+  reason, and the line still written: neither owner has a login, the issue is closed or unreadable, the assignees would not
+  change. Confirm patches the issues first, then writes the file; the hash covers the assignees read.
 
 ## Time log
 
@@ -790,6 +795,26 @@ the overview row (by kind and person on hover).
 today and, after the user's OK, saves it as `reports/<date>-highlight.md` and sets
 `reporting.last_highlight` to today, which moves the next report date.
 
+## Forge mirror
+
+Issue #84. The forge entities that mirror a p2kit project are its **issues and milestones** — the ones the desk already
+reads, with the same API on GitHub and Forgejo. Project boards are not used: Forgejo has no projects API, and the desk's
+Board tab already shows the columns. The sync goes **from the desk to the forge** only: the forge's side reaches the desk by
+reading it (### Team and WIP, ### Activity), and nothing read on the forge ever writes `.pm/`.
+
+| p2kit | Forge | Written by |
+|---|---|---|
+| work package | milestone (`milestone:`) | *+ work package*, *Attach to…* (create or reuse it) |
+| work package `completed` or `archived` | its milestone closed | *Mark completed*, *Archive* on the browser page, when the milestone is open |
+| item of a work package | issue or pull request in its milestone | *Attach to a work package*, *Attach to…*, *New issue* |
+| team member | assignee (`team.people` login) | *Assign / unassign*, *Assign to many*, *New issue* |
+| owner of a Daily Log action with `issue:` | assignee of that issue | the Daily Log's *Assign to…*: the old owner's login out, the new one's in |
+| issue `todo` / `inprogress` / `review` | — | not written: read from the forge (first commit, pull requests), the rule forge-desk shares |
+
+Every write goes through the action's preview and Confirm. The Desktop pane writes no forge: its *Mark completed* and
+*Archive* say that the milestone stays open. A cross-repo project (`repos:`) closes no milestone, since the same title may
+stand in several repos.
+
 ## Desk actions
 
 What acts directly and what opens a session is set in [scope.md](scope.md). An action changes one
@@ -799,8 +824,8 @@ committed except by *Commit .pm/*, the PM's own action.
 
 | Action | Change | Allowed |
 |---|---|---|
-| Archive | `status: completed` → `archived` | a `completed` work package |
-| Mark completed | `status:` → `completed`, the Board's decision stated by the PM | `authorized` or `in-progress` |
+| Archive | `status: completed` → `archived`; the work package's milestone closed when it is open on the forge | a `completed` work package |
+| Mark completed | `status:` → `completed`, the Board's decision stated by the PM; the milestone closed as for Archive | `authorized` or `in-progress` |
 | Place | `horizon:` (`now` / `next` / `later`, or removed with `rank:`), `rank:` (1–999) of the work package, and the `rank:` of the others of its horizon when it is renumbered | an open work package |
 | Link | `issue:` (a number), `milestone:` (a title, quoted within the YAML subset), `branch:` | any work package |
 | Close / reopen a note | `status:` of the note of `commit-notes.yaml` with that `sha` and that exact `text` | a flow-map note line |
@@ -835,6 +860,14 @@ with no repo, a repo not in `repos:`, and on a project without `repos:` a refere
 A missing key is added before the closing `---`; a key written twice, a value already set, or a note
 matching no line or more than one is refused, and so is a change to a file that changed since its
 preview. Items already in another milestone move only when ticked in the preview.
+
+**Mark completed and Archive** (issue #84). `{ kind: 'wp-status', target: 'WP-<nn>', value: 'completed' | 'archived' }`.
+When the work package has `milestone:` and the project reads its origin (no `repos:`), the preview reads the forge's
+milestones and adds `milestone: { title, forge, key, state, open }` — `state` `open`, `closed` or `missing`, `open` its open
+items. An open milestone is shown as closed after, with a warning naming the open items that stay open in it; Confirm closes
+it (`PATCH milestones/<number>` on GitHub, `milestones/<id>` on Forgejo, `{ state: 'closed' }`), then writes the line, and
+says what was done before a failure. A closed or missing milestone is shown and left alone. The hash covers the milestone,
+so a change on the forge between preview and confirm is refused. A project with no forge origin writes only the line.
 
 **Assign.** `{ kind: 'assign', number, login, op: 'add' | 'remove' }`. The preview reads the item
 (`GET issues/<n>`) and shows its reference, title and kind with the assignees before and after; the
@@ -1014,7 +1047,8 @@ links to a session with their skill, the contextual dialogs offer *Open in Claud
 others are not offered.
 
 **Pane.** The Desktop pane writes the file itself (`hooks/edits.ts`, the helper's rules, checked
-by both suites on `server/edit-cases.mjs`): Archive and Mark completed in a work theme, close /
+by both suites on `server/edit-cases.mjs`) and never the forge: Archive and Mark completed in a work theme (their dialog says
+that the milestone stays open), close /
 reopen on a note, each confirmed in a dialog showing the line; move / place in the Work packages tab,
 which puts the work package last in the horizon chosen by the Place rule, the choice being the
 confirmation.
