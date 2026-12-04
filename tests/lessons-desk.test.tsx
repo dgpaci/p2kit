@@ -31,7 +31,7 @@ const PANE = {
 const RUN = { command: 'pm-desk', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 120 } } as const
 
 test('the desk shows the date of the last retrospective and a Lessons tab, in the page and the pane', async ($, on) => {
-  // wf:contract: Overview row, browser page and pane: no "last retro", "next report" or "open issues" fact; the pane row reads "high risks <n>".
+  // wf:contract: Overview row, browser page and pane: no "last retro", "next report" or "open issues" fact; the pane card shows "<n> high risks" as a red signal only when n > 0.
   // wf:contract: Recap, page and pane: in the Due activities of Needs attention one line per open action, "<id> <text>" followed by " #<issue>" when it has one.
   // wf:contract: A "Lessons" section of the Registers tab (board.ts REGISTERS and register.tsx tabs), its subtitle "<n> open actions".
   // wf:contract: Its body, in this order: "Last retrospective <date>" (or "No retrospective yet."); the actions, open first, with id, text,
@@ -68,13 +68,15 @@ test('the desk shows the date of the last retrospective and a Lessons tab, in th
   await $.command.run(RUN)
 
   const ui = await $.ui.mount(PANE)
-  expect(await ui.find({ type: 'Text', text: 'high risks 0' })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /high risk/ })).toBeFalsy()
   await ui.press({ key: 'open:/t/agile' })
+  await ui.press({ key: 'fold:due' })
   expect(await ui.find({ type: 'Text', text: 'A-002 split the checkout work package #520' })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: 'A-003 pair on the payment API' })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: 'A-001 add a review reminder #512' })).toBeFalsy()
-  await ui.press({ key: 'tab:registers' })
-  expect(await ui.find({ type: 'Text', text: 'Lessons · 2 open actions' })).toBeTruthy()
+  await ui.select({ key: 'tab:more', value: 'registers' })
+  expect((await ui.find({ type: 'Select', key: 'register' }))?.props.options.map((one: { label: string }) => one.label)).toContain('Lessons · 2 open actions')
+  await ui.select({ key: 'register', value: 'lessons' })
   expect(await ui.find({ type: 'Text', text: 'Last retrospective 2026-11-21' })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: 'A-002 · split the checkout work package · #520 · open' })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: 'A-001 · add a review reminder · #512 · done' })).toBeTruthy()
@@ -82,7 +84,7 @@ test('the desk shows the date of the last retrospective and a Lessons tab, in th
   expect(await ui.find({ type: 'Text', text: '2026-11-07 · iteration 1 · keep · short daily sync' })).toBeTruthy()
   await ui.press({ key: 'back' })
   await ui.press({ key: 'open:/t/plain' })
-  await ui.press({ key: 'tab:registers' })
+  await ui.select({ key: 'tab:more', value: 'registers' })
   expect(await ui.find({ type: 'Text', text: /^Empty: .*Lessons \(\/pm-retro\)/ })).toBeTruthy()
   await ui.unmount()
 })

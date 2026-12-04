@@ -42,18 +42,19 @@ test('the overview lists the registered projects and the name opens one: recap, 
 
   const ui = await $.ui.mount(PANE)
   expect(await ui.find({ type: 'Button', key: 'open:/src/portal', text: 'Portal' })).toBeTruthy()
-  expect(await ui.find({ type: 'Text', text: /▓{10} 1\/1/ })).toBeTruthy()
+  expect((await ui.findAll({ type: 'Svg' })).map(svg => svg.props.alt)).toContain('1 of 1 work packages completed')
   expect(await ui.find({ type: 'Text', text: /\.pm\/project\.yaml not found/ })).toBeTruthy()
 
   await ui.press({ key: 'open:/src/portal' })
-  expect(await ui.find({ type: 'Text', text: 'cost: 12 / 10 EUR' })).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: '● cost 12/10 EUR' }))?.props.color).toBe('red')
+  await ui.press({ key: 'fold:risks' })
   expect((await ui.find({ type: 'Text', text: /R-1 \[9\] API change/ }))?.props.color).toBe('red')
   await ui.press({ key: 'tab:team' })
   expect(await ui.find({ type: 'Text', text: /^Roles: Executive · Anna/ })).toBeTruthy()
-  await ui.press({ key: 'tab:registers' })
-  expect(await ui.find({ type: 'Text', text: /R-1 \[9\] API change/ })).toBeTruthy()
+  await ui.select({ key: 'tab:more', value: 'registers' })
+  expect(await ui.find({ type: 'Text', text: /^API change$/ })).toBeTruthy()
 
-  await ui.press({ key: 'tab:documents' })
+  await ui.select({ key: 'tab:more', value: 'documents' })
   await ui.press({ key: 'doc:/src/portal/.pm/brief.md' })
   expect(opened).toContain('/src/portal/.pm/brief.md')
 

@@ -28,7 +28,9 @@ test('the desk shows each risk with its response and verdict, and only the uncov
   // Needs attention, page and pane (issue #115): Unmanaged risks lists every high open risk (score 6 or more) without an adequate response,
   // red, by score, "<id> [<score>] <title> · <state>"; the state is "no response", "response not assessed" or "response not adequate: <reason>".
   // A covered risk is only counted: "<n> covered risk(s) wait(s) for your closure".
-  // The Risks section of the Registers tab: columns Risk, P × I, Response, Verdict, Status on the page; a second line per risk in the pane.
+  // The Risks section of the Registers tab: columns Risk, P × I, Response, Verdict, Status on the page. In the pane (issue #122) each open
+  // risk is a score badge (red: 6 or more and not covered; amber from 3; green below), id, title and `covered` / `uncovered` / the response
+  // type or `no response`, then its response line, red only for that red risk; the closed ones are folded behind `<n> closed`.
   // The register's skill is /pm-risk. A closed risk never shows in Needs attention.
   const project = buildProject({ path: '/t/portal', project: FILES['/t/portal/.pm/project.yaml'], products: [], workPackages: [], risks: RISKS }, '2026-11-23')
   const page = renderBoard({ projects: [project], refreshedAt: NOW, errors: [] })
@@ -61,17 +63,27 @@ test('the desk shows each risk with its response and verdict, and only the uncov
 
   const ui = await $.ui.mount(PANE)
   await ui.press({ key: 'open:/t/portal' })
+  await ui.press({ key: 'fold:risks' })
   expect((await ui.find({ type: 'Text', text: 'R-002 [9] Provider late · response not adequate: nobody watches the date' }))?.props.color).toBe('red')
-  // A low risk stays out of Needs attention; the register still shows it red without a response.
+  // A low risk stays out of Needs attention, and the register shows it green, without a response.
   expect(await ui.find({ type: 'Text', text: /^R-003 \[2\] Email pricing · / })).toBeFalsy()
   expect(await ui.find({ type: 'Text', text: /^R-001 \[6\] Branch staff keep the old procedure · / })).toBeFalsy()
   expect(await ui.find({ type: 'Text', text: '1 covered risk waits for your closure' })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /^R-004 \[9\] Old server · / })).toBeFalsy()
 
-  await ui.press({ key: 'tab:registers' })
-  expect(await ui.find({ type: 'Text', text: '  reduce · advance circular, inline manuals · ✔ adequate · cuts the cause' })).toBeTruthy()
-  expect((await ui.find({ type: 'Text', text: '  accept · we wait · ✘ not adequate · nobody watches the date' }))?.props.color).toBe('red')
-  expect((await ui.find({ type: 'Text', text: '  no response' }))?.props.color).toBe('red')
-  expect(await ui.find({ type: 'Text', text: 'R-004 [9] Old server · closed' })).toBeTruthy()
+  await ui.select({ key: 'tab:more', value: 'registers' })
+  expect((await ui.find({ type: 'Select', key: 'register' }))?.props.value).toBe('risks')
+  expect((await ui.find({ type: 'Text', text: /^ 9 $/ }))?.props.backgroundColor).toBe('red')
+  expect((await ui.find({ type: 'Text', text: 'uncovered' }))?.props.color).toBe('red')
+  expect((await ui.find({ type: 'Text', text: 'accept · we wait · ✘ not adequate · nobody watches the date' }))?.props.color).toBe('red')
+  expect((await ui.find({ type: 'Text', text: /^ 6 $/ }))?.props.backgroundColor).toBe('yellow')
+  expect((await ui.find({ type: 'Text', text: /^covered$/ }))?.props.color).toBe('green')
+  expect((await ui.find({ type: 'Text', text: 'reduce · advance circular, inline manuals · ✔ adequate · cuts the cause' }))?.props.color).toBeUndefined()
+  expect((await ui.find({ type: 'Text', text: /^ 2 $/ }))?.props.backgroundColor).toBe('green')
+  expect((await ui.find({ type: 'Text', text: /^no response$/ }))?.props.color).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /^Old server$/ })).toBeFalsy()
+  expect(await ui.find({ type: 'Text', text: '1 closed' })).toBeTruthy()
+  await ui.press({ key: 'fold:closed' })
+  expect(await ui.find({ type: 'Text', text: /^Old server$/ })).toBeTruthy()
   await ui.unmount()
 })

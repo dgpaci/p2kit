@@ -44,8 +44,9 @@ test('the drill-in shows the forge state of each open work package of the curren
   // wf:contract: (stage 3, in-progress) linked to issue 498 and branch feature/498-x; WP-02 of stage 2 and WP-04 archived are not read;
   // wf:contract: the Forgejo token is read from ~/Library/Application Support/forgejo-cli.forgejo-cli/keys.json, hosts["hub.genro.com"].token;
   // wf:contract: Forgejo is read with http.fetch GET only (issue, pulls?state=all); GitHub with `gh api <path>` only, never -X, -f or --method.
-  // wf:contract: The drill-in shows the issue as "#498" with its state, each pull request of the branch with its state,
-  // wf:contract: and a Text "ready to close" when isReadyToClose holds for them; a milestone-linked work package shows "<title> <closed>/<open+closed>".
+  // wf:contract: The drill-in shows the issue as "#498" with its state, each pull request of the branch with its state (the closed and merged
+  // wf:contract: ones under the folded `fold:closed` row), and a Text "ready to close" when isReadyToClose holds for them; a milestone-linked
+  // wf:contract: work package shows "<title> <closed>/<open+closed>".
   // wf:contract: A forge failure (HTTP error, gh exit code ≠ 0, missing token) becomes a project error naming the work package; the local data still shows.
   // wf:contract: Only work packages of the current stage, neither archived nor cancelled, are read from the forge;
   // wf:contract: a project with no linked work package makes no work-package forge request; its repo is still read, for team, milestones and readiness (Macro 4).
@@ -90,12 +91,15 @@ test('the drill-in shows the forge state of each open work package of the curren
 
   await $.command.run(RUN)
   const ui = await $.ui.mount(PANE)
+  await ui.press({ key: 'fold:/src/anaci' })
   expect((await ui.find({ type: 'Text', text: 'ready to close' }))?.props.color).toBe('green')
 
   await ui.press({ key: 'open:/src/anaci' })
   await ui.press({ key: 'theme:WP-03' })
   expect(await ui.find({ type: 'Text', text: /^#498 · open/ })).toBeTruthy()
-  expect(await ui.find({ type: 'Text', text: /PR #512 · merged/ })).toBeTruthy()
+  await ui.press({ key: 'fold:closed' })
+  expect(await ui.find({ type: 'Text', text: 'PR #512' })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /^merged$/ })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /PR #600/ })).toBeFalsy()
   expect(await ui.find({ type: 'Text', text: 'ready to close' })).toBeTruthy()
 
@@ -109,7 +113,8 @@ test('the drill-in shows the forge state of each open work package of the curren
   await ui.press({ key: 'open:/src/other' })
   expect(await ui.find({ type: 'Text', text: 'WP-01: forgejo issue: no fj token for other.host' })).toBeTruthy()
   await ui.press({ key: 'theme:WP-01' })
-  expect(await ui.find({ type: 'Text', text: /^WP-01 Pilot · #7/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: 'Pilot' })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /^#7\b/ })).toBeTruthy()
 
   for (const one of fetched) {
     expect(one.init.method ?? 'GET').toBe('GET')

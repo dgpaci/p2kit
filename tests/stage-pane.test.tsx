@@ -29,8 +29,10 @@ test('the desk reads the plan from the branch of each open work package and show
   // wf:contract: `git remote get-url origin` answers exit code 2 (no origin), so no forge is read;
   // wf:contract: the local ref feature/498-x missing and origin/feature/498-x present → the plan is read from origin/feature/498-x.
   // wf:contract: Git is read only for work packages neither archived nor cancelled: no git call names feature/400-old.
-  // wf:contract: The overview row shows a Text matching /WP-03 · phases 3\/7/ and one containing "Signature flow".
-  // wf:contract: After pressing the project's name button (`open:<path>`) and the theme button (`theme:<WP-id>`) the drill-in shows a Text "Work themes" and one line per phase carrying its title and state.
+  // wf:contract: The project card, unfolded (`fold:<path>`), shows the theme row: a phase bar whose alt starts "3 of 7 phases done" and the title "Certificate".
+  // wf:contract: After pressing the project's name button (`open:<path>`) and the theme button (`theme:<WP-id>`) the drill-in shows a Text "Work themes" and one card per phase
+  // wf:contract: carrying its glyph and "<n> · <title>"; in-progress, failed and blocked phases also name their state.
+  // wf:contract: On Desktop the phases draw an Svg segment bar; a terminal mount of the theme view has no Svg.
   // wf:contract: When neither feature/498-x nor origin/feature/498-x resolves, the project shows the error "WP-03: branch feature/498-x not found".
   // wf:contract: The browser board (renderBoard) includes the same phases for the selected project, under a section 'Work themes'.
   let isOriginPresent = true
@@ -63,17 +65,26 @@ test('the desk reads the plan from the branch of each open work package and show
 
   await $.command.run(RUN)
   const ui = await $.ui.mount(PANE)
-  expect(await ui.find({ type: 'Text', text: /WP-03 · phases 3\/7/ })).toBeTruthy()
-  expect(await ui.find({ type: 'Text', text: /Signature flow/ })).toBeTruthy()
+  await ui.press({ key: 'fold:/src/anaci' })
+  expect((await ui.findAll({ type: 'Svg' })).map(svg => svg.props.alt)).toContainEqual(expect.stringMatching(/^3 of 7 phases done/))
+  expect(await ui.find({ type: 'Text', text: 'Certificate' })).toBeTruthy()
   expect(calls.some(args => args.includes('feature/400-old'))).toBe(false)
 
   await ui.press({ key: 'open:/src/anaci' })
+  expect(await ui.find({ type: 'Text', text: /^Work themes · \d+$/ })).toBeTruthy()
   await ui.press({ key: 'theme:WP-03' })
-  expect(await ui.find({ type: 'Text', text: 'Work themes' })).toBeTruthy()
-  expect(await ui.find({ type: 'Text', text: 'Phase 1: A · done' })).toBeTruthy()
-  expect(await ui.find({ type: 'Text', text: 'Phase 4: Signature flow · in-progress' })).toBeTruthy()
-  expect(await ui.find({ type: 'Text', text: 'Phase 6: Broken one · failed' })).toBeTruthy()
-  expect(await ui.find({ type: 'Text', text: 'Phase 7: Waiting · blocked' })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: '✓' })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: '1 · A' })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: '4 · Signature flow' })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: '6 · Broken one' })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: '7 · Waiting' })).toBeTruthy()
+  for (const state of ['in-progress', 'failed', 'blocked']) expect(await ui.find({ type: 'Text', text: new RegExp(`^${state}$`) })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /^done$/ })).toBeFalsy()
+  expect((await ui.findAll({ type: 'Svg' })).map(svg => svg.props.alt)).toContainEqual(expect.stringMatching(/^3 of 7 phases done/))
+  const terminal = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await terminal.findAll({ type: 'Svg' })).toEqual([])
+  expect(await terminal.find({ type: 'Text', text: '4 · Signature flow' })).toBeTruthy()
+  await terminal.unmount()
 
   const board = written['/h/.claude/p2kit/desk.html']
   const marker = '<script type="application/json" id="data">'

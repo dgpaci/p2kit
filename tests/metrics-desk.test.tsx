@@ -70,8 +70,8 @@ test('the Metrics tab shows lead, review and merge time for 30 and 90 days and t
 
   const ui = await $.ui.mount(PANE)
   await ui.press({ key: 'open:/t/gh' })
-  expect(await ui.find({ type: 'Button', key: 'tab:metrics', text: 'Metrics 1' })).toBeTruthy()
-  await ui.press({ key: 'tab:metrics' })
+  expect((await ui.find({ type: 'Select', key: 'tab:more' }))?.props.options.map((one: { value: string }) => one.value)).toEqual(['activity', 'documents', 'registers', 'metrics'])
+  await ui.select({ key: 'tab:more', value: 'metrics' })
   expect(await ui.find({ type: 'Text', text: 'Lead time: 10 · 10 (1) | 10 · 10 (1)' })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: 'Review (opened → first review): 0.5 · 0.5 (1) | 0.5 · 0.5 (1)' })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: 'Merge (opened → merged): 1 · 1 (1) | 1 · 1 (1)' })).toBeTruthy()
@@ -79,8 +79,7 @@ test('the Metrics tab shows lead, review and merge time for 30 and 90 days and t
   expect(await ui.find({ type: 'Text', text: '2026-08-10    0 issues · 0 PRs' })).toBeTruthy()
   await ui.press({ key: 'back' })
   await ui.press({ key: 'open:/t/local' })
-  expect(await ui.find({ type: 'Button', key: 'tab:metrics', text: 'Metrics 0' })).toBeTruthy()
-  await ui.press({ key: 'tab:metrics' })
+  await ui.select({ key: 'tab:more', value: 'metrics' })
   expect(await ui.find({ type: 'Text', text: 'No forge data.' })).toBeTruthy()
   // With no closed item at all, every figure is a dash.
   expect(getFlowCell({ count: 0, median: null, p90: null })).toBe('—')

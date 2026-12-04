@@ -15,15 +15,21 @@ task's journey from assignment to merge.
   git: `project.yaml`, Markdown products with frontmatter, YAML registers. Stage baselines are git
   tags `pm/stage-<n>-approved`. Schema: [docs/pm-schema.md](docs/pm-schema.md).
 - **Project desk.** A side pane in the Claude Desktop Code tab with every registered project as a
-  card — stage, objectives, progress, open high risks, blockers — with its work themes beneath. A
+  card of at most three lines — stage and progress, the secondary figures dimmed, and only what needs action
+  (blockers, an overdue report, uncovered high risks, WIP over the limit) — with its work themes folded beneath ▸. A
   project with no fixed end runs a continuous stage (`stage.continuous: true`), shown as open and
   completed work packages, with no percentage and no end date. A
-  project opens on a form: a header, a bar of its work themes and the tabs Recap, Board,
-  Activity, Team, Work packages, Documents, Registers and Metrics; picking a theme shows its phases, issue
-  and pull requests, commits with notes. The Team tab shows the roles on top, then each person with the
+  project opens on a form: a breadcrumb, the stage with its elapsed days, four tiles (work packages, objectives, effort,
+  next report) and the tabs Overview, Board, Team and Work, with Activity, Documents, Registers and Metrics under a
+  *More* select. The Overview folds Needs attention into three rows with a count, lists the work themes one per line and
+  closes on the tolerances as coloured dots; picking a theme opens it under a breadcrumb: its status and links, Mark
+  completed and Open file, the phases as a timeline with the current one's outcome, the open issues and pull requests over
+  a closed/total bar (the closed ones folded), and the commits with their notes folded behind a red blocker badge. The Board opens one lane at a time, its items
+filtered by column, with Unplanned as an amber count; Registers shows one register at a time, risks with a coloured score
+badge. The Team tab shows the roles on top, then each person with the
   open issues and pull requests that are theirs — to do, in progress, review asked, waiting for
   review, stalled — filterable by member; a red `WIP <person> n/limit` badge on the card and in
-  the recap flags anyone over their work-in-progress limit. Under each person sit the open Daily Log
+  Needs attention flags anyone over their work-in-progress limit. Under each person sit the open Daily Log
   actions they own, overdue in red; actions with no owner, or an owner outside the project's people,
   sit in a *No team member* card. Logins and limits come from the
   `team:` section of `project.yaml`. The Activity tab shows the repo's open milestones — progress,

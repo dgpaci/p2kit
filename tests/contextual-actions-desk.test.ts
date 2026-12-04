@@ -125,7 +125,7 @@ test('an empty Problems register points at /pm-problem, in the page and the pane
     props: { title: 'Project desk', isFocused: false, bodyColumns: 140, placement: 'dock', scroll: { offset: 0, bodyRows: 120 }, view: {} },
   })
   await ui.press({ key: 'open:/t/plain' })
-  await ui.press({ key: 'tab:registers' })
+  await ui.select({ key: 'tab:more', value: 'registers' })
   expect(await ui.find({ type: 'Text', text: /^Empty: .*Problems \(\/pm-problem\)/ })).toBeTruthy()
   await ui.unmount()
 })

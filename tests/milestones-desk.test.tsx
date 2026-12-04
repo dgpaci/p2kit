@@ -78,7 +78,7 @@ test('the pane shows each milestone with its progress and open issues, and the i
   await $.command.run(RUN)
   const ui = await $.ui.mount(PANE)
   await ui.press({ key: 'open:/t/gh' })
-  await ui.press({ key: 'tab:activity' })
+  await ui.select({ key: 'tab:more', value: 'activity' })
   expect(await ui.find({ type: 'Text', text: /^v1 · 3\/4 · due 2026-12-01 · stalled 0 · in review 0$/ })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /^v2 · 0\/2 · stalled 0 · in review 0$/ })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /#1 In v1$/ })).toBeTruthy()
@@ -87,7 +87,7 @@ test('the pane shows each milestone with its progress and open issues, and the i
 
   await ui.press({ key: 'back' })
   await ui.press({ key: 'open:/t/calm' })
-  await ui.press({ key: 'tab:activity' })
+  await ui.select({ key: 'tab:more', value: 'activity' })
   expect(await ui.find({ type: 'Text', text: 'No open milestone.' })).toBeTruthy()
   await ui.unmount()
 })

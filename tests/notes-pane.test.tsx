@@ -29,8 +29,9 @@ test('the drill-in lists the commits of a work package with their notes and the 
   // wf:contract: and a .pm/registers/commit-notes.yaml holding one open blocker with `wp: WP-03` on one of the branch's commits;
   // wf:contract: process.run answers the git calls of the loader, the log one being:
   // wf:contract: git -C <path> log --date=short --format=%H%x1f%h%x1f%ad%x1f%s <base ref>..<branch ref>.
-  // wf:contract: The overview row shows a red Text matching /blockers 1/.
-  // wf:contract: The drill-in lists each commit as "<short sha> <subject>" with its notes beneath, kind and text visible.
+  // wf:contract: The project card shows the red signal "1 blocker".
+  // wf:contract: The drill-in folds the commits in one row (`fold:commits`) counting them, with a red "1 blocker" badge while a blocker
+  // wf:contract: is open; unfolded, it lists each commit as "<short sha> <subject>" with its notes beneath, kind and text visible.
   // wf:contract: `git remote get-url origin` answers exit code 2 (no origin): no forge request is made.
   const written: Record<string, string> = {}
   mock.store(on)
@@ -56,11 +57,16 @@ test('the drill-in lists the commits of a work package with their notes and the 
 
   await $.command.run(RUN)
   const ui = await $.ui.mount(PANE)
-  expect((await ui.find({ type: 'Text', text: /blockers 1/ }))?.props.color).toBe('red')
+  expect((await ui.find({ type: 'Text', text: '1 blocker' }))?.props.color).toBe('red')
 
   await ui.press({ key: 'open:/src/anaci' })
+  await ui.press({ key: 'fold:issues' })
   expect((await ui.find({ type: 'Text', text: 'WP-03 bbbb222 waiting for the print template' }))?.props.color).toBe('red')
   await ui.press({ key: 'theme:WP-03' })
+  expect(await ui.find({ type: 'Text', text: 'aaaa111 feat: header' })).toBeFalsy()
+  expect(await ui.find({ type: 'Text', text: '2 commits' })).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: /^ 1 blocker $/ }))?.props.backgroundColor).toBe('red')
+  await ui.press({ key: 'fold:commits' })
   expect(await ui.find({ type: 'Text', text: 'aaaa111 feat: header' })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: 'bbbb222 fix: rows' })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /blocker · open · waiting for the print template/ })).toBeTruthy()

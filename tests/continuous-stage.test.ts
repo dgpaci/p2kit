@@ -67,8 +67,10 @@ test('a continuous stage shows open and completed work packages, with no percent
 
   // Recap.
   await ui.press({ key: 'open:/src/ops' })
-  expect(await ui.find({ type: 'Text', text: 'Stage 1 · Delivery · since 2026-01-10 · continuous' })).toBeTruthy()
-  expect(await ui.find({ type: 'Text', text: /^2 open · 1 completed · / })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: 'Stage 1 · Delivery' })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: 'since 2026-01-10 · continuous' })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: '2 open' })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: '1 completed' })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /→/ })).toBeFalsy()
   expect(await ui.find({ type: 'Text', text: /[▓░]/ })).toBeFalsy()
 

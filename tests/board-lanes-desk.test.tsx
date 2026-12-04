@@ -109,9 +109,11 @@ const PANE = {
 } as const
 const RUN = { command: 'pm-desk', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 120 } } as const
 
-test('the pane Board tab shows each lane as text, the reopened one flagged, the unassigned marked', async ($, on) => {
-  // wf:contract: Pressing `tab:board` shows per lane "<WP> <title> · <status> · <closed>/<total>[ · reopened: N open]" and one line per
-  // wf:contract: non-empty column "  To do: #n unassigned, #m @login"; the last lane is "Unplanned · N open".
+test('the pane Board tab opens one lane at a time, filtered by column, the reopened one flagged and Unplanned a count', async ($, on) => {
+  // wf:contract: Pressing `tab:board` shows a card per lane, "<WP> <title>" with "<status> · <closed>/<total>[ · reopened: N open]"; the first
+  // wf:contract: work-package lane with open items is open: a closed/total bar, the buttons `column:<todo|inprogress|review>` "<label> <n>", and
+  // wf:contract: the items of one column (the first non-empty by default), "@login" or "unassigned". A folded lane counts its columns; the
+  // wf:contract: Unplanned lane is "Unplanned" with a "<n> open" badge and "in no work package · <k> unassigned". `fold:lane:<id>` opens one.
   mock.store(on)
   mock.clock(on)
   on('ui.open', () => ({ value: { isPlaced: true } }))
@@ -138,9 +140,29 @@ test('the pane Board tab shows each lane as text, the reopened one flagged, the 
   const ui = await $.ui.mount(PANE)
   await ui.press({ key: 'open:/t/anaci' })
   await ui.press({ key: 'tab:board' })
-  expect(await ui.find({ type: 'Text', text: 'WP-01 Certificazioni · completed · 14/16 · reopened: 2 open' })).toBeTruthy()
-  expect(await ui.find({ type: 'Text', text: '  To do: #11 unassigned' })).toBeTruthy()
-  expect(await ui.find({ type: 'Text', text: '  In progress: #12 @anna' })).toBeTruthy()
-  expect(await ui.find({ type: 'Text', text: 'Unplanned · 1 open' })).toBeTruthy()
-  expect(await ui.find({ type: 'Text', text: '  To do: #31 unassigned' })).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: 'WP-01 Certificazioni' }))?.props.color).toBe('warning')
+  expect(await ui.find({ type: 'Text', text: 'completed · 14/16 · reopened: 2 open' })).toBeTruthy()
+  expect((await ui.findAll({ type: 'Svg' })).map(svg => svg.props.alt)).toContain('14 of 16 items closed')
+  expect(await ui.find({ type: 'Button', key: 'column:todo', text: 'To do 1' })).toBeTruthy()
+  expect(await ui.find({ type: 'Button', key: 'column:inprogress', text: 'In progress 1' })).toBeTruthy()
+  expect(await ui.find({ type: 'Button', key: 'column:review', text: 'Review 0' })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: 'CR one' })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /^unassigned$/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: 'CR two' })).toBeFalsy()
+  await ui.press({ key: 'column:inprogress' })
+  expect(await ui.find({ type: 'Text', text: 'CR two' })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: '@anna' })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: 'CR one' })).toBeFalsy()
+  // Unplanned, folded: a count badge and its summary, not its items.
+  expect(await ui.find({ type: 'Text', text: /^Unplanned$/ })).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: ' 1 open ' }))?.props.backgroundColor).toBe('yellow')
+  expect(await ui.find({ type: 'Text', text: 'in no work package · 1 unassigned' })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: 'Loose' })).toBeFalsy()
+  await ui.press({ key: 'fold:lane:unplanned' })
+  expect(await ui.find({ type: 'Text', text: 'Loose' })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: 'CR two' })).toBeFalsy()
+  expect(await ui.find({ type: 'Text', text: 'to do 1 · in progress 1' })).toBeTruthy()
+  await ui.press({ key: 'fold:lane:unplanned' })
+  expect(await ui.find({ type: 'Text', text: 'Loose' })).toBeFalsy()
+  expect(await ui.find({ type: 'Button', key: 'column:todo' })).toBeFalsy()
 })

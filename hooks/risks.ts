@@ -1,5 +1,8 @@
 import type { Risk } from '../types'
 
+// An open risk scoring this or more counts as high: high × medium and up. The overview counts only the high ones not covered.
+export const HIGH_RISK = 6
+
 // The pane's copy of the risk rules of the board's page script (hooks/board.ts: isCovered, riskState): keep the two equal.
 
 /** True when the risk's response actions are written and Claude judged them adequate. A project held by older code has neither. */
