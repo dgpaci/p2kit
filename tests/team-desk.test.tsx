@@ -100,6 +100,7 @@ test('the pane shows the Team tab, filters it by member, and flags each person o
   expect(await ui.find({ type: 'Text', text: /^WIP Luca Verdi/ })).toBeFalsy()
 
   await ui.press({ key: 'open:/t/gh' })
+  await ui.press({ key: 'fold:issues' })
   expect((await ui.find({ type: 'Text', text: 'WIP Davide Paci 2/1' }))?.props.color).toBe('red')
   await ui.press({ key: 'tab:team' })
   expect((await ui.find({ type: 'Text', text: /^Davide Paci · @dgpaci · Project Manager · WIP 2\/1$/ }))?.props.color).toBe('red')

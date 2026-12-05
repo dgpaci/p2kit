@@ -38,7 +38,7 @@ allowed.
 - Ask the user whether a new branch should be a worktree or a plain branch.
 - Mod style reference: `~/sviluppo/claude/forge-desk`.
 
-## Mod notes (learned in the stage-delivery, desk-redesign, team-wip, planning-signals and flow-reporting workflows)
+## Mod notes (learned in the stage-delivery, desk-redesign, team-wip, planning-signals, flow-reporting and pane-redesign workflows)
 
 - To watch board changes live, keep the dev desk running in a terminal:
   `~/.claude/p2kit/dev-desk/run.sh <p2kit checkout or worktree> [port, default 8765]`, then open
@@ -96,6 +96,8 @@ allowed.
   two `wps` lines; a new tab goes after an existing line, never between `wps` and `iterations` or `iterations` and `lessons`.
 - `ui.find` matches only `type`, `key`, `text` and `in`: a `color` key in the query is silently ignored. Assert a colour on the
   found element, `expect((await ui.find({ type: 'Text', text: … }))?.props.color).toBe('red')` (`tests/daily-log-filters-desk.test.tsx`).
+  A string `text` matches as a substring: `'covered'` finds `uncovered`, `' 2 '` finds `Stage 2 · Build`. A short text, or one that
+  another text contains, is matched with an anchored regex, `text: /^covered$/` (`tests/risks-desk.test.tsx`).
 - `claude plugin test` does not typecheck: the hand-built `Project` fixtures of `tests/board.test.ts` and `tests/team-desk.test.tsx`
   keep passing when `Project` gains a field, so board and pane code must tolerate the field missing (`p.effort ? … : null`).
 - A hooks module and its tests import only code files (`.ts`, `.mjs`, …), never `.json`: data shared with the Python helper is
@@ -109,3 +111,8 @@ allowed.
   `--permission-prompt-tool stdio`: without the SDK's `initialize` control request first, AskUserQuestion is not offered to Claude.
   They pass `--setting-sources project,local` and drop `CLAUDE_CODE_PLUGIN_DIRS`, and name the skill file to read instead of
   `--plugin-dir`: loading the plugin would start the p2kit mod (and a nested desk helper) inside the headless Claude.
+- The Desktop pane (`hooks/register.tsx`, issue #122) follows one switch, `isDesktop = e.surface === 'desktop'`: borders, `Svg` bars,
+  `Select` and `size`/`weight` only there; terminal and mobile draw the same lines, with `bold={!isDesktop}` beside every `weight`
+  (they ignore `weight`) and `▓░` text bars. Cards keep the dim border always, red only in text (a red border looked bad). Pure helpers
+  (bars, colours, texts shared by several views) live in `hooks/pane-kit.ts`; folding state is the `folded` atom (one key open) and
+  `choice` (Board column, picked register), both reset by `show`/`select`/`openTheme`.

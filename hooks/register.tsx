@@ -3,11 +3,13 @@ import type { EngineInterface, Register, Timer } from 'claude-code'
 
 import { openFile, openSession } from './actions'
 import { getOpenBlockers, renderBoard } from './board'
-import type { CommitNote, DailyEntry, Light, MilestoneItem, Phase, PhaseState, Project, Pull, TeamMember, TeamStatus, WorkPackage, WpDelivery, WpForge } from '../types'
+import type { CommitNote, DailyEntry, Light, Phase, PhaseState, Project, Risk, TeamStatus, WorkPackage } from '../types'
 import { EditError, placeWp, setNoteStatus, setWpStatus } from './edits'
 import type { LineChange } from './edits'
 import { getFlowCell } from './flow'
 import { getBoardLanes } from './lanes'
+import { BOARD_COLUMNS, COLUMN_COLOR, getCardFacts, getColumnSummary, getContinuousText, getForgeItems, getLaneId, getOpenColumn, getOpenLane, getProgressSvg, getRiskColor, getSegmentSvg, getShortDate, getSignals, getStageDays, getTextBar, getTiles, getUpdatedText, getWipText, SVG_COLOR } from './pane-kit'
+import type { ForgeItem } from './pane-kit'
 import { getItemRef } from './repos'
 import { getItemProgress, getMilestonePackage } from './milestones'
 import { getWorkThemes, loadProjects } from './project'
@@ -38,6 +40,12 @@ const view = atom({ plugin: 'p2kit', key: 'view' } as const, '', { shape: 'view-
 const members = atom({ plugin: 'p2kit', key: 'members' } as const, [], { shape: 'members-1' })
 // The Activity tab shows only the issues missing a readiness heading.
 const notReadyOnly = atom({ plugin: 'p2kit', key: 'notReadyOnly' } as const, false, { shape: 'not-ready-only-1' })
+// The project card of the list whose work themes are unfolded; '' for none.
+const unfolded = atom({ plugin: 'p2kit', key: 'unfolded' } as const, '', { shape: 'unfolded-1' })
+// The foldable row of the project view that is open, one at a time (`risks`, `due`, `issues`, `notes`, `lane:<id>`, `closed`); '' for none.
+const folded = atom({ plugin: 'p2kit', key: 'folded' } as const, '', { shape: 'folded-1' })
+// The Board's column filter or the register picked in Registers; '' for the default (the first non-empty one).
+const choice = atom({ plugin: 'p2kit', key: 'choice' } as const, '', { shape: 'choice-1' })
 const meta = atom(
   { plugin: 'p2kit', key: 'meta' } as const,
   { refreshedAt: 0, errors: [], isLoading: false },
@@ -46,8 +54,8 @@ const meta = atom(
 
 const LIGHT_COLOR: Record<Light, string> = { green: 'green', amber: 'yellow', red: 'red', none: 'gray' }
 const PHASE_COLOR: Record<PhaseState, string> = { done: 'green', 'in-progress': 'cyan', todo: 'gray', failed: 'red', blocked: 'yellow' }
-const PULL_COLOR: Record<Pull['state'], string> = { open: 'cyan', merged: 'green', closed: 'gray' }
-const ITEM_COLOR: Record<MilestoneItem['state'], string> = { open: 'yellow', merged: 'green', closed: 'gray' }
+// The glyph of a phase card, coloured by PHASE_COLOR.
+const PHASE_GLYPH: Record<PhaseState, string> = { done: '✓', 'in-progress': '◐', todo: '○', failed: '✕', blocked: '◼' }
 const STATUS_LABEL: Record<TeamStatus, string> = { review: 'review asked', inprogress: 'in progress', todo: 'to do', waiting: 'waiting for review', stalled: 'stalled' }
 const FLOW_ROWS: [string, 'leadTime' | 'firstReview' | 'merge'][] = [['Lead time', 'leadTime'], ['Review (opened → first review)', 'firstReview'], ['Merge (opened → merged)', 'merge']]
 // The longest weekly bar of the Metrics tab, in characters.
@@ -63,45 +71,14 @@ async function getBoardPath($: EngineInterface): Promise<string> {
   return `${await $.env.get('HOME')}/${BOARD_PATH}`
 }
 
-const getStageLabel = (project: Project): string =>
-  project.stage.current === null ? 'no stage' : `stage ${project.stage.current}${project.stage.name ? ` ${project.stage.name}` : ''}`
-
 /** `<start> → <end>`; a continuous stage has no end: `since <start> · continuous`. */
 const getStageSpan = ({ stage }: Project): string =>
   stage.isContinuous ? `since ${stage.start || '—'} · continuous` : `${stage.start || '—'} → ${stage.plannedEnd || '—'}`
 
-/** The forge's word on a work package in one line: issue and state, milestone closed/total, pull requests. */
-function getForgeLine(forge: WpForge): string {
-  const open = forge.pulls.filter(pull => pull.state === 'open').length
-  return [
-    forge.issue ? `#${forge.issue.number} · ${forge.issue.state}` : '',
-    forge.milestone ? `${forge.milestone.title} ${forge.milestone.closed}/${forge.milestone.open + forge.milestone.closed}` : '',
-    forge.pulls.length ? `PRs ${forge.pulls.length}${open ? ` (${open} open)` : ''}` : '',
-  ].filter(Boolean).join(' · ')
-}
-
-/** `phases 2/5` from the plan; with no plan, `items 18/19 closed` from the milestone; '' with neither. */
-function getThemeProgress(delivery: WpDelivery): string {
-  const items = getItemProgress(delivery.forge)
-  return delivery.summary.total ? `phases ${delivery.summary.done}/${delivery.summary.total}` : items ? `items ${items.done}/${items.total} closed` : ''
-}
-
 /** `▓▓░░░ 2/5`: completed work packages of the current stage; a continuous stage, which has no end, counts them: `3 open · 12 completed`. */
 function getProgressBar({ progress: { done, total }, stage }: Project): string {
-  if (stage.isContinuous) return `${total - done} open · ${done} completed`
+  if (stage.isContinuous) return getContinuousText(done, total)
   return getTextBar(done, total)
-}
-
-function getTextBar(done: number, total: number): string {
-  const width = 10
-  const filled = total ? Math.round((width * done) / total) : 0
-  return `${'▓'.repeat(filled)}${'░'.repeat(width - filled)} ${done}/${total}`
-}
-
-/** `objectives ▓▓░░░ 1/7`: the brief objectives met, dropped ones not counted; '' when the brief has no checklist. */
-function getObjectivesText({ objectives = [] }: Project): string {
-  const live = objectives.filter(one => !one.isDropped)
-  return live.length ? `objectives ${getTextBar(live.filter(one => one.isMet).length, live.length)}` : ''
 }
 
 /** Hours with their sign: "+4h", "0h", "-3h". */
@@ -116,10 +93,13 @@ const getWpEffortText = ({ estimate, actual, deviation, tracked }: WorkPackage):
   [estimate === null ? '' : `est ${estimate}h`, actual === null ? '' : `act ${actual}h${tracked != null ? ' (timesheets)' : ''}`, deviation === null ? '' : getSignedHours(deviation)].filter(Boolean).join(' · ')
 
 const HORIZON_LABEL = { now: 'Now', next: 'Next', later: 'Later' } as const
-// The open columns of a Board lane in the pane.
-const BOARD_COLUMNS = [['todo', 'To do'], ['inprogress', 'In progress'], ['review', 'In review']] as const
+// The project view's fixed tabs, then the ones the More select (buttons off Desktop) reaches; Overview is the recap, key `tab:recap`.
+const FIXED_TABS = [['board', 'Board'], ['team', 'Team'], ['wps', 'Work']] as const
+const MORE_TABS = ['activity', 'documents', 'registers', 'metrics'] as const
+// The width of a tile's bar and of the stage's elapsed-days bar, in CSS pixels.
+const TILE_BAR = 64
+const DAYS_BAR = 220
 
-const getWipText = (member: TeamMember): string => `WIP ${member.person} ${member.wip}/${member.wipLimit}`
 // An open Daily Log action in the Team tab, with its owner when it is no member's.
 const getActionLine = (entry: DailyEntry, withOwner: boolean): string =>
   `  ${entry.id} ${entry.text}${withOwner ? ` · ${entry.owner || 'no owner'}` : ''}${entry.due ? ` · due ${entry.due}` : ''} · action`
@@ -296,52 +276,42 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text, Button } = $.ui.resolve(e)
+    const elements = $.ui.resolve(e)
+    const { Box, Text, Button } = elements
+    // One switch for the Desktop kit: borders, Svg bars, Select, text sizes that carry meaning.
+    const isDesktop = e.surface === 'desktop'
+    const Svg = isDesktop && 'Svg' in elements ? elements.Svg : null
     const all = await read($, projects)
     const state = await read($, meta)
     const selectedPath = await read($, selected)
     const chosenView = await read($, view)
     const pickedMembers = await read($, members)
     const isNotReadyOnly = await read($, notReadyOnly)
+    const chosenItem = await read($, choice)
     const chosen = all.find(project => project.path === selectedPath)
     const select = (path: string) => {
       void update($, view, () => '')
+      void update($, folded, () => '')
+      void update($, choice, () => '')
       void update($, members, () => [])
       void update($, notReadyOnly, () => false)
       void update($, selected, () => path)
     }
-    const show = (next: string) => void update($, view, () => next)
+    const show = (next: string) => {
+      void update($, view, () => next)
+      void update($, folded, () => '')
+      void update($, choice, () => '')
+    }
     const openTheme = (path: string, id: string) => {
       void update($, selected, () => path)
       void update($, view, () => `theme:${id}`)
+      void update($, folded, () => '')
+      void update($, choice, () => '')
       void update($, members, () => [])
       void update($, notReadyOnly, () => false)
     }
     const togglePerson = (person: string) =>
       void update($, members, now => (now.includes(person) ? now.filter(one => one !== person) : [...now, person]))
-    /** One red line per person over the WIP limit. */
-    const getWipLines = (project: Project) =>
-      project.team.filter(member => member.isOverLimit).map(member => <Text color="red">{getWipText(member)}</Text>)
-    /** The open iteration in the overview row, red and " overdue" past its end. */
-    const getObjectivesFact = (project: Project) => getObjectivesText(project) && <Text mono>{getObjectivesText(project)}</Text>
-    const getIterationFact = ({ iteration }: Project) => iteration && (
-      <Text color={iteration.isOverdue ? 'red' : undefined} dimColor={!iteration.isOverdue}>
-        {`iteration ${iteration.number} · ${iteration.done}/${iteration.planned} WPs · ends ${iteration.end || '—'}${iteration.isOverdue ? ' overdue' : ''}`}
-      </Text>
-    )
-    /** The stage effort in the overview row, red when the effort tolerance is red. */
-    const getEffortFact = ({ effort, tolerances }: Project) => {
-      const isRed = tolerances.some(t => t.area === 'effort' && t.light === 'red')
-      return effort && (
-        <Text color={isRed ? 'red' : undefined} dimColor={!isRed}>
-          {`effort ${effort.actual}/${effort.estimate}h ${getSignedHours(effort.deviation)}`}
-        </Text>
-      )
-    }
-    /** The timesheet hours of the project, when it has a timesheet. */
-    const getTimeFact = ({ time }: Project) => time && <Text dimColor>{`time ${time.hours}h`}</Text>
-    /** "notready <N>" in yellow when some open issue lacks a readiness heading. */
-    const getNotReadyLine = (project: Project) => project.notReady > 0 && <Text color="yellow">{`notready ${project.notReady}`}</Text>
     /** One commit note: kind, status, text; red while an open blocker. */
     const getNoteLine = (note: CommitNote, withSha = false) => {
       const isOpenBlocker = note.kind === 'blocker' && note.status === 'open'
@@ -368,69 +338,105 @@ export const register: Register = on => {
       </Box>
     )
 
-    const toolbar = (
-      <Box flexDirection="row" justifyContent="space-between" columnGap={1}>
-        <Box flexDirection="row" columnGap={1}>
-          {chosen && <Button key="back" variant="secondary" onPress={() => select('')}>← All projects</Button>}
-          <Button key="refresh" variant="secondary" onPress={() => void reload($, true)}>{state.isLoading ? 'Refreshing…' : 'Refresh'}</Button>
-        </Box>
-        <Button key="browser" variant="secondary" onPress={() => void openBoard($)}>Open in browser</Button>
-      </Box>
-    )
     const errors = state.errors.map(error => <Text color="red" wrap="truncate-end">{error}</Text>)
 
     if (!chosen) {
+      const openCard = await read($, unfolded)
+      const updated = getUpdatedText(state.refreshedAt, await $.clock.now())
+      // A rounded dim card on Desktop; the terminal and mobile draw the same lines without a border. Red stays in the signals' text.
+      const card = isDesktop ? { borderStyle: 'round' as const, borderDimColor: true } : {}
+      const getStageText = ({ stage }: Project) =>
+        stage.isContinuous ? 'continuous' : stage.current === null ? 'no stage' : `Stage ${stage.current}${stage.name ? ` · ${stage.name}` : ''}`
+      const getStageBar = (project: Project) => {
+        const { progress: { done, total }, stage } = project
+        if (stage.isContinuous) return <Text size="footnote" dimColor>{getContinuousText(done, total)}</Text>
+        if (!Svg) return <Text mono>{`${getTextBar(done, total)} WP`}</Text>
+        return (
+          <Box flexDirection="row" columnGap={1} alignItems="center">
+            <Svg {...getProgressSvg(done, total)} />
+            <Text size="footnote">{`${done}/${total} WP`}</Text>
+          </Box>
+        )
+      }
+      const getThemeRow = (project: Project, { id, title, delivery }: WorkPackage) => {
+        const { summary, forge, phases } = delivery!
+        const items = getItemProgress(forge)
+        const count = summary.total ? `${summary.done}/${summary.total}` : items ? `${items.done}/${items.total}` : ''
+        return (
+          <Box key={`theme:${id}`} flexDirection="row" columnGap={1} alignItems="center">
+            {phases.length > 0 && (Svg ? <Svg {...getSegmentSvg(phases.map(phase => phase.state))} /> : getPhaseBar(phases))}
+            <Text size="footnote" dimColor>{id}</Text>
+            <Box flexGrow={1} flexShrink={1} minWidth={0}>
+              <Button key={`go:${project.path}:${id}`} plain onPress={() => openTheme(project.path, id)}>
+                <Text wrap="truncate-end">{title || id}</Text>
+              </Button>
+            </Box>
+            {forge?.isReadyToClose && <Text color="green" size="footnote">ready to close</Text>}
+            {count !== '' && <Text size="footnote" dimColor>{count}</Text>}
+          </Box>
+        )
+      }
+
       return (
         <Box flexDirection="column" gap={1}>
-          {toolbar}
+          <Box flexDirection="row" justifyContent="space-between" columnGap={1}>
+            <Box flexDirection="row" columnGap={1} alignItems="center">
+              <Text weight="semibold" bold={!isDesktop}>{`Projects · ${all.length}`}</Text>
+              {updated !== '' && <Text size="footnote" dimColor>{state.isLoading ? 'refreshing…' : updated}</Text>}
+            </Box>
+            <Box flexDirection="row" columnGap={1}>
+              <Button key="refresh" variant="secondary" onPress={() => void reload($, true)}>🔄</Button>
+              <Button key="browser" variant="secondary" onPress={() => void openBoard($)}>🌐</Button>
+            </Box>
+          </Box>
           {errors}
           {all.length === 0 && !state.isLoading && (
             <Text dimColor>No projects registered. Run /pm-register in a project's repo.</Text>
           )}
-          {all.map(project => (
-            <Box key={project.path} flexDirection="column">
-              <Box flexDirection="row" columnGap={1}>
-                <Text color={LIGHT_COLOR[project.light]}>●</Text>
-                <Button key={`open:${project.path}`} plain onPress={() => select(project.path)}>{project.name || project.path}</Button>
-                <Text dimColor>{[project.code, getStageLabel(project), project.status].filter(Boolean).join(' · ')}</Text>
-              </Box>
-              {getObjectivesFact(project)}
-              <Text mono>{getProgressBar(project)}</Text>
-              {getIterationFact(project)}
-              {getEffortFact(project)}
-              {getTimeFact(project)}
-              <Text dimColor wrap="truncate-end">
-                {`high risks ${project.highRisks}`}
-              </Text>
-              {getWipLines(project)}
-              {getNotReadyLine(project)}
-              {getWorkThemes(project).map(({ id, delivery }) => {
-                const { summary, forge, phases } = delivery!
-                return (
-                  <Box key={`theme:${id}`} flexDirection="column">
-                    <Box flexDirection="row" columnGap={1}>
-                      {getPhaseBar(phases)}
-                      <Text wrap="truncate-end">
-                        {[id, getThemeProgress(delivery!), summary.current].filter(Boolean).join(' · ')}
-                      </Text>
-                      {summary.failed > 0 && <Text color="red">{`${summary.failed} failed`}</Text>}
-                      <Button key={`go:${project.path}:${id}`} plain onPress={() => openTheme(project.path, id)}>Open</Button>
+          <Box flexDirection="column" gap={isDesktop ? 0 : 1}>
+            {all.map(project => {
+              const signals = getSignals(project)
+              const facts = getCardFacts(project)
+              const isOpen = openCard === project.path
+              return (
+                <Box key={project.path} flexDirection="column" {...card}>
+                  <Box flexDirection="row" columnGap={1} alignItems="center">
+                    <Text color={LIGHT_COLOR[project.light]}>●</Text>
+                    <Box flexGrow={1} flexShrink={1} minWidth={0}>
+                      <Button key={`open:${project.path}`} plain onPress={() => select(project.path)}>
+                        <Text size="heading" weight="semibold" bold={!isDesktop} wrap="truncate-end">{project.name || project.path}</Text>
+                      </Button>
                     </Box>
-                    {forge && (
-                      <Box flexDirection="row" columnGap={1}>
-                        <Text dimColor wrap="truncate-end">{getForgeLine(forge)}</Text>
-                        {forge.isReadyToClose && <Text color="green">ready to close</Text>}
+                    <Text size="footnote" dimColor>{getStageText(project)}</Text>
+                    <Button key={`fold:${project.path}`} plain onPress={() => void update($, unfolded, now => (now === project.path ? '' : project.path))}>
+                      {isOpen ? '▾' : '▸'}
+                    </Button>
+                  </Box>
+                  <Box flexDirection="row" columnGap={1} alignItems="center" paddingLeft={isDesktop ? 0 : 2}>
+                    {getStageBar(project)}
+                    {facts !== '' && (
+                      <Box flexShrink={1} minWidth={0}>
+                        <Text size="footnote" dimColor wrap="truncate-end">{facts}</Text>
                       </Box>
                     )}
                   </Box>
-                )
-              })}
-              {project.openBlockers > 0 && <Text color="red">{`blockers ${project.openBlockers}`}</Text>}
-              {project.nextReport.isOverdue && <Text color="red">highlight report overdue</Text>}
-              {project.errors.length > 0 && <Text color="red" wrap="truncate-end">{`⚠ ${project.errors[0]}`}</Text>}
-              <Button key={`session:${project.path}`} plain onPress={() => void openSession($, project)}>Open session</Button>
-            </Box>
-          ))}
+                  <Box flexDirection="row" flexWrap="wrap" columnGap={2} paddingLeft={isDesktop ? 0 : 2}>
+                    {signals.length === 0 && <Text size="footnote" color="green">✓</Text>}
+                    {signals.length === 0 && <Text size="footnote" dimColor>nothing to act on</Text>}
+                    {signals.map(signal => <Text size="footnote" color={signal.color} wrap="truncate-end">{signal.text}</Text>)}
+                  </Box>
+                  {isOpen && (
+                    <Box key={`unfolded:${project.path}`} flexDirection="column" paddingLeft={2} marginTop={isDesktop ? 1 : 0}>
+                      {getWorkThemes(project).map(wp => getThemeRow(project, wp))}
+                      <Button key={`session:${project.path}`} plain onPress={() => void openSession($, project)}>
+                        <Text size="footnote">Open session</Text>
+                      </Button>
+                    </Box>
+                  )}
+                </Box>
+              )
+            })}
+          </Box>
         </Box>
       )
     }
@@ -444,8 +450,7 @@ export const register: Register = on => {
     const logDays = [...new Set(log.map(one => one.date))].sort().reverse()
     const openLogCount = log.filter(one => one.status === 'open').length
     const openIssues = p.issues.filter(issue => issue.status === 'open')
-    // Risks and issues list every entry, the open ones first; a closed one is dimmed.
-    const allRisks = [...openRisks, ...p.risks.filter(risk => risk.status !== 'open')]
+    // Problems list every entry, the open ones first; a closed one is dimmed.
     const allIssues = [...openIssues, ...p.issues.filter(issue => issue.status !== 'open')]
     const themeId = chosenView.startsWith('theme:') ? chosenView.slice('theme:'.length) : ''
     const theme = p.workPackages.find(wp => wp.id === themeId && wp.delivery)
@@ -458,24 +463,82 @@ export const register: Register = on => {
       return wp ? [{ label: HORIZON_LABEL[horizon], wp }] : []
     }))
     const lanes = getBoardLanes(p)
-    const tabs: { id: string; label: string; count: number; render: () => unknown }[] = [
+    const tabs: { id: string; label: string; render: () => unknown }[] = [
       {
-        // Board: one block per work package with a milestone, a line per column; the count is the open items in no work package.
-        id: 'board', label: 'Board', count: lanes.at(-1)?.cards.length ?? 0,
-        render: () => lanes.flatMap(lane => {
-          const head = lane.wp
-            ? `${lane.wp} ${lane.title} · ${lane.status || 'no status'}${lane.progress ? ` · ${lane.progress.closed}/${lane.progress.total}` : ''}${lane.reopened ? ` · reopened: ${lane.reopened} open` : ''}`
-            : `Unplanned · ${lane.cards.length} open`
-          const columns = BOARD_COLUMNS.flatMap(([column, label]) => {
-            const list = lane.cards.filter(card => card.column === column)
-            return list.length ? [<Text wrap="truncate-end">{`  ${label}: ${list.map(card => `${getItemRef(card, card.kind)} ${card.assignees.length ? card.assignees.map(login => `@${login}`).join(' ') : 'unassigned'}`).join(', ')}`}</Text>] : []
+        // Board: one card per lane, one open at a time (the first work-package lane with open items by default): its bar, a column
+        // filter and one row per item of the column; a folded lane counts its columns. Unplanned is a signal: an amber count badge.
+        id: 'board', label: 'Board',
+        render: () => {
+          const openLane = getOpenLane(lanes, openRow)
+          const toggleLane = (id: string) => {
+            void update($, folded, now => (getOpenLane(lanes, now) === id ? 'lane:' : `lane:${id}`))
+            void update($, choice, () => '')
+          }
+          return lanes.map(lane => {
+            const id = getLaneId(lane)
+            const isOpen = id === openLane
+            const count = lane.cards.length
+            if (!lane.wp && !count) {
+              return (
+                <Box key="lane:unplanned" flexDirection="row" columnGap={1} alignItems="center" {...card}>
+                  <Text color="green">✓</Text>
+                  <Text dimColor>Unplanned</Text>
+                  <Text size="footnote" dimColor>nothing outside a work package</Text>
+                </Box>
+              )
+            }
+            const facts = [lane.status || 'no status', lane.progress ? `${lane.progress.closed}/${lane.progress.total}` : '', lane.reopened ? `reopened: ${lane.reopened} open` : '']
+              .filter(Boolean).join(' · ')
+            const column = getOpenColumn(lane.cards, chosenItem)
+            const unassigned = lane.cards.filter(one => !one.assignees.length).length
+            return (
+              <Box key={`lane:${id}`} flexDirection="column" {...card}>
+                <Box flexDirection="row" columnGap={1} alignItems="center">
+                  <Button key={`fold:lane:${id}`} plain onPress={() => toggleLane(id)}>{isOpen ? '▾' : '▸'}</Button>
+                  <Box flexGrow={1} flexShrink={1} minWidth={0}>
+                    <Text weight="semibold" bold={!isDesktop} color={lane.reopened ? 'warning' : undefined} wrap="truncate-end">{lane.wp ? `${lane.wp} ${lane.title}` : 'Unplanned'}</Text>
+                  </Box>
+                  {lane.wp
+                    ? <Text size="footnote" color={lane.reopened ? 'warning' : undefined} dimColor={!lane.reopened}>{facts}</Text>
+                    : getBadge(`${count} open`, 'yellow')}
+                </Box>
+                {(!lane.wp || !isOpen) && (
+                  <Box paddingLeft={2}>
+                    <Text size="footnote" dimColor wrap="truncate-end">{lane.wp ? getColumnSummary(lane.cards) : `in no work package · ${unassigned} unassigned`}</Text>
+                  </Box>
+                )}
+                {isOpen && (
+                  <Box flexDirection="column" paddingLeft={2}>
+                    {lane.progress && getBar(lane.progress.closed, lane.progress.total, 'items', { width: TILE_BAR * 2, alt: `${lane.progress.closed} of ${lane.progress.total} items closed` })}
+                    {count === 0 ? <Text size="footnote" dimColor>No open item.</Text> : (
+                      <Box flexDirection="column">
+                        <Box flexDirection="row" columnGap={1} flexWrap="wrap">
+                          {BOARD_COLUMNS.map(([one, label]) => (
+                            <Button key={`column:${one}`} variant={one === column ? 'primary' : 'secondary'} onPress={() => void update($, choice, () => one)}>
+                              {`${label} ${lane.cards.filter(item => item.column === one).length}`}
+                            </Button>
+                          ))}
+                        </Box>
+                        {lane.cards.filter(item => item.column === column).map(item => (
+                          <Box key={`card:${getItemRef(item, item.kind)}`} flexDirection="row" columnGap={1} alignItems="center">
+                            <Text color={COLUMN_COLOR[item.column]}>●</Text>
+                            <Text size="footnote" dimColor>{getItemRef(item, item.kind)}</Text>
+                            <Box flexGrow={1} flexShrink={1} minWidth={0}><Text wrap="truncate-end">{item.title}</Text></Box>
+                            <Text size="footnote" dimColor>{item.assignees.length ? item.assignees.map(login => `@${login}`).join(' ') : 'unassigned'}</Text>
+                          </Box>
+                        ))}
+                      </Box>
+                    )}
+                  </Box>
+                )}
+              </Box>
+            )
           })
-          return [<Text bold color={lane.reopened ? 'warning' : undefined} wrap="truncate-end">{head}</Text>, ...(columns.length ? columns : [<Text dimColor>{'  No open item.'}</Text>])]
-        }),
+        },
       },
       {
         // Activity: the open milestones with their work package, the open pull requests, the open issues grouped by milestone.
-        id: 'activity', label: 'Activity', count: p.forgeIssues.length + p.forgePulls.length,
+        id: 'activity', label: 'Activity',
         render: () => {
           const shown = isNotReadyOnly ? p.forgeIssues.filter(issue => notReady.has(getItemRef(issue))) : p.forgeIssues
           // Open issues of a milestone that is not open (closed, or past the one-page read): one group per title, after the open ones.
@@ -521,7 +584,7 @@ export const register: Register = on => {
         },
       },
       {
-        id: 'team', label: 'Team', count: p.team.length,
+        id: 'team', label: 'Team',
         render: () => [
           <Text wrap="wrap">{`Roles: ${p.roles.map(role => `${role.label} · ${role.people.join(', ') || '—'}`).join(' | ') || 'none set'}`}</Text>,
           <Box flexDirection="row" columnGap={1} flexWrap="wrap">
@@ -552,7 +615,7 @@ export const register: Register = on => {
       },
       {
         // Work packages by roadmap horizon: Now, Next, Later, then every other one as Not placed (open with no horizon, or closed).
-        id: 'wps', label: 'Work packages', count: p.workPackages.length,
+        id: 'wps', label: 'Work packages',
         render: () => {
           const placedIds = new Set(placed.map(one => one.wp.id))
           const groups: [string, WorkPackage[]][] = [
@@ -583,7 +646,7 @@ export const register: Register = on => {
         },
       },
       {
-        id: 'documents', label: 'Documents', count: p.documents.length,
+        id: 'documents', label: 'Documents',
         render: () => p.documents.length === 0 ? <Text dimColor>None yet.</Text> : p.documents.map(doc => (
           <Button key={`doc:${doc.path}`} plain onPress={() => void openFile($, doc.path)}>
             {doc.folder ? `${doc.folder} · ${doc.title}` : `${doc.title} · ${doc.status}${doc.version ? ` v${doc.version}` : ''}`}
@@ -591,20 +654,53 @@ export const register: Register = on => {
         )),
       },
       {
-        // Registers: one section per PRINCE2 register, the non-empty ones first; the empty ones share a line naming the skill that
-        // starts each. The PRINCE2 issue register is called Problems here, next to the forge's issues.
-        id: 'registers', label: 'Registers', count: openRisks.length + openIssues.length + openActions.length + openLogCount,
+        // Registers: one PRINCE2 register at a time, picked among the non-empty ones (a Select on Desktop, buttons elsewhere), the first
+        // by default; the empty ones share a line naming the skill that starts each. The PRINCE2 issue register is called Problems here,
+        // next to the forge's issues.
+        id: 'registers', label: 'Registers',
         render: () => {
           const registers = [
-            // Each risk on two lines: id, score and title, then its response and Claude's verdict, red while an open risk is not covered.
-            { id: 'risks', label: 'Risks', size: p.risks.length, sub: `${openRisks.length} open`, skill: '/pm-risk', render: () => allRisks.length === 0 ? <Text dimColor>None.</Text> : allRisks.flatMap(risk => [
-          <Text color={risk.status === 'open' && risk.score >= 6 ? 'red' : undefined} dimColor={risk.status !== 'open'} wrap="truncate-end">
-            {`${risk.id} [${risk.score}] ${risk.title}${risk.status === 'open' ? '' : ` · ${risk.status}`}`}
-          </Text>,
-          <Text color={risk.status === 'open' && !isRiskCovered(risk) ? 'red' : undefined} dimColor={risk.status !== 'open' || isRiskCovered(risk)} wrap="truncate-end">
-            {`  ${getRiskResponseLine(risk)}`}
-          </Text>,
-        ]) },
+            // Each open risk as a card: score badge, id, title and its coverage, then its response and Claude's verdict in footnote, red
+            // only for a high risk not covered; the closed ones folded in one row.
+            { id: 'risks', label: 'Risks', size: p.risks.length, sub: `${openRisks.length} open`, skill: '/pm-risk', render: () => {
+          const closed = p.risks.filter(risk => risk.status !== 'open')
+          const getRiskCard = (risk: Risk) => {
+            const color = getRiskColor(risk)
+            const isOpen = risk.status === 'open'
+            const coverage = !isOpen ? risk.status : isRiskCovered(risk) ? 'covered' : color === 'red' ? 'uncovered' : risk.responseActions ? risk.response || 'response' : 'no response'
+            return (
+              <Box key={`risk:${risk.id}`} flexDirection="column" {...(isOpen ? card : {})}>
+                <Box flexDirection="row" columnGap={1} alignItems="center">
+                  {isDesktop
+                    ? <Text size="footnote" weight="bold" color="white" backgroundColor={color}>{` ${risk.score} `}</Text>
+                    : <Text color={color}>{`[${risk.score}]`}</Text>}
+                  <Text size="footnote" dimColor>{risk.id}</Text>
+                  <Box flexGrow={1} flexShrink={1} minWidth={0}><Text dimColor={!isOpen} wrap="truncate-end">{risk.title}</Text></Box>
+                  <Text size="footnote" color={coverage === 'covered' ? 'green' : coverage === 'uncovered' ? 'red' : undefined} dimColor={coverage !== 'covered' && coverage !== 'uncovered'}>
+                    {coverage}
+                  </Text>
+                </Box>
+                {isOpen && (risk.responseActions || color === 'red') && (
+                  <Box paddingLeft={2}>
+                    <Text size="footnote" color={color === 'red' ? 'red' : undefined} dimColor={color !== 'red'} wrap="truncate-end">{getRiskResponseLine(risk)}</Text>
+                  </Box>
+                )}
+              </Box>
+            )
+          }
+          return [
+            ...(openRisks.length === 0 ? [<Text dimColor>No open risk.</Text>] : openRisks.map(getRiskCard)),
+            ...(closed.length ? [(
+              <Box key="row:closed" flexDirection="column" {...card}>
+                <Box flexDirection="row" columnGap={1} alignItems="center">
+                  <Button key="fold:closed" plain onPress={() => toggle('closed')}>{openRow === 'closed' ? '▾' : '▸'}</Button>
+                  <Text size="footnote" dimColor>{`${closed.length} closed`}</Text>
+                </Box>
+                {openRow === 'closed' && <Box flexDirection="column" paddingLeft={2}>{closed.map(getRiskCard)}</Box>}
+              </Box>
+            )] : []),
+          ]
+        } },
             { id: 'approvals', label: 'Approvals', size: p.approvals.length, sub: String(p.approvals.length), skill: '/pm-start-up', render: () => p.approvals.length === 0 ? <Text dimColor>None recorded.</Text>
           : p.approvals.map(one => <Text wrap="truncate-end">{`${one.date} ${one.decision} — ${one.by}`}</Text>) },
             { id: 'problems', label: 'Problems', size: p.issues.length, sub: `${openIssues.length} open`, skill: '/pm-problem', render: () => allIssues.length === 0 ? <Text dimColor>None.</Text>
@@ -646,15 +742,37 @@ export const register: Register = on => {
         ]) },
           ]
           const empty = registers.filter(one => !one.size)
+          const filled = registers.filter(one => one.size)
+          const picked = filled.find(one => one.id === chosenItem) ?? filled[0]
+          const pickRegister = (id: string) => void update($, choice, () => id)
           return [
-            ...registers.filter(one => one.size).flatMap(one => [<Text bold>{`${one.label} · ${one.sub}`}</Text>, ...[one.render()].flat()]),
-            ...(empty.length ? [<Text dimColor wrap="wrap">{`Empty: ${empty.map(one => `${one.label} (${one.skill})`).join(' · ')}`}</Text>] : []),
+            ...(picked ? [
+              isDesktop && 'Select' in elements
+                ? (
+                  <elements.Select
+                    key="register"
+                    label="Register"
+                    options={filled.map(one => ({ value: one.id, label: `${one.label} · ${one.sub}` }))}
+                    value={picked.id}
+                    onSelect={pickRegister}
+                  />
+                )
+                : (
+                  <Box flexDirection="row" columnGap={1} flexWrap="wrap">
+                    {filled.map(one => (
+                      <Button key={`register:${one.id}`} variant={one === picked ? 'primary' : 'secondary'} onPress={() => pickRegister(one.id)}>{`${one.label} · ${one.sub}`}</Button>
+                    ))}
+                  </Box>
+                ),
+              <Box flexDirection="column">{[picked.render()].flat()}</Box>,
+            ] : []),
+            ...(empty.length ? [<Text size="footnote" dimColor wrap="wrap">{`Empty: ${empty.map(one => `${one.label} (${one.skill})`).join(' · ')}`}</Text>] : []),
           ]
         },
       },
       {
         // Metrics: lead, review and merge time over 30 and 90 days, then one line per week of the 90 days.
-        id: 'metrics', label: 'Metrics', count: p.flow?.windows[0]?.merge.count ?? 0,
+        id: 'metrics', label: 'Metrics',
         render: () => {
           if (!p.flow) return <Text dimColor>No forge data.</Text>
           const [w30, w90] = p.flow.windows
@@ -673,189 +791,364 @@ export const register: Register = on => {
     ]
     const tab = chosenView.startsWith('tab:') ? tabs.find(one => `tab:${one.id}` === chosenView) : undefined
 
+    const today = new Date(state.refreshedAt).toISOString().slice(0, 10)
+    const openRow = await read($, folded)
+    // A rounded dim card on Desktop, as in the list; the other surfaces draw the same lines without a border.
+    const card = isDesktop ? { borderStyle: 'round' as const, borderDimColor: true } : {}
+    const toggle = (id: string) => void update($, folded, now => (now === id ? '' : id))
+
     /**
-     * Needs attention in three groups, as on the page: unmanaged risks (covered ones only counted), due activities (late in red, then the
-     * next days, then the open retro actions), issues to manage (blockers, WIP over the limit, one count line per issue group).
+     * Needs attention in three areas, as on the page: unmanaged risks (covered ones only counted), due activities (late in red, then the
+     * next days, then the open retro actions), issues to manage (blockers, WIP over the limit, one count line per issue group). Each
+     * area counts its lines; a clean one says so in a dim footnote.
      */
-    const getAttention = () => {
-      const today = new Date(state.refreshedAt).toISOString().slice(0, 10)
+    const getAttentionAreas = () => {
       const risks = getUnmanagedRisks(p.risks)
       const covered = getCoveredRiskCount(p.risks)
       const due = getDueActions(log, today)
       const groups = getIssueGroups(p.forgeIssues, today)
-      const dim = (text: string) => <Text dimColor>{text}</Text>
-      const riskLines = [
-        ...risks.map(risk => <Text color="red" wrap="truncate-end">{`${risk.id} [${risk.score}] ${risk.title} · ${getRiskState(risk)}`}</Text>),
-        ...(risks.length ? [] : [dim('No high open risk without an adequate response.')]),
-        ...(covered ? [dim(`${covered} covered ${covered === 1 ? 'risk waits' : 'risks wait'} for your closure`)] : []),
-      ]
-      const dueLines = [
-        ...(p.nextReport.isOverdue ? [<Text color="red">{`highlight report overdue (${p.nextReport.due})`}</Text>] : []),
-        ...(p.iteration?.isOverdue ? [<Text color="red">{`Iteration ${p.iteration.number} past its end (${p.iteration.end})`}</Text>] : []),
-        ...due.overdue.map(one => (
-          <Text color="red" wrap="truncate-end">{`${one.id} ${one.text}${one.owner ? ` · ${one.owner}` : ''} · due ${one.due} · ${getDaysBetween(one.due, today)} d late`}</Text>
-        )),
-        ...due.soon.map(one => <Text wrap="truncate-end">{`${one.id} ${one.text}${one.owner ? ` · ${one.owner}` : ''} · due ${one.due}`}</Text>),
-        ...openActions.map(one => <Text wrap="truncate-end">{`${one.id} ${one.text}${one.issue === null ? '' : ` #${one.issue}`}`}</Text>),
-      ]
-      const issueLines = [
-        ...getOpenBlockers(p).map(({ wp, sha, text }) => <Text color="red" wrap="truncate-end">{`${wp} ${sha} ${text}`}</Text>),
-        ...getWipLines(p),
-        ...(groups.notReady.length ? [<Text>{`${groups.notReady.length} in progress, not ready`}</Text>] : []),
-        ...(groups.toTriage.length ? [<Text>{`${groups.toTriage.length} to triage: no assignee, no milestone`}</Text>] : []),
-        ...(groups.untouched.length ? [<Text>{`${groups.untouched.length} untouched for ${UNTOUCHED_DAYS}+ days`}</Text>] : []),
-      ]
+      const red = (text: string) => ({ text, color: 'red' })
+      const plain = (text: string) => ({ text, color: undefined })
+      const coveredText = covered ? `${covered} covered ${covered === 1 ? 'risk waits' : 'risks wait'} for your closure` : ''
       return [
-        <Text bold>Unmanaged risks</Text>, ...riskLines,
-        <Text bold>Due activities</Text>, ...(dueLines.length ? dueLines : [dim(`Nothing late or due in the next ${SOON_DAYS} days.`)]),
-        <Text bold>Issues to manage</Text>, ...(issueLines.length ? issueLines : [dim('No blocker, no WIP over the limit, no issue to triage.')]),
+        {
+          id: 'risks', label: 'Unmanaged risks', clean: coveredText || 'No high open risk without an adequate response.',
+          lines: risks.map(risk => red(`${risk.id} [${risk.score}] ${risk.title} · ${getRiskState(risk)}`)),
+          extra: coveredText,
+        },
+        {
+          id: 'due', label: 'Due activities', clean: `Nothing late or due in the next ${SOON_DAYS} days.`, extra: '',
+          lines: [
+            ...(p.nextReport.isOverdue ? [red(`highlight report overdue (${p.nextReport.due})`)] : []),
+            ...(p.iteration?.isOverdue ? [red(`Iteration ${p.iteration.number} past its end (${p.iteration.end})`)] : []),
+            ...due.overdue.map(one => red(`${one.id} ${one.text}${one.owner ? ` · ${one.owner}` : ''} · due ${one.due} · ${getDaysBetween(one.due, today)} d late`)),
+            ...due.soon.map(one => plain(`${one.id} ${one.text}${one.owner ? ` · ${one.owner}` : ''} · due ${one.due}`)),
+            ...openActions.map(one => plain(`${one.id} ${one.text}${one.issue === null ? '' : ` #${one.issue}`}`)),
+          ],
+        },
+        {
+          id: 'issues', label: 'Issues to manage', clean: 'No blocker, no WIP over the limit, no issue to triage.', extra: '',
+          lines: [
+            ...getOpenBlockers(p).map(({ wp, sha, text }) => red(`${wp} ${sha} ${text}`)),
+            ...p.team.filter(member => member.isOverLimit).map(member => red(getWipText(member))),
+            ...(groups.notReady.length ? [plain(`${groups.notReady.length} in progress, not ready`)] : []),
+            ...(groups.toTriage.length ? [plain(`${groups.toTriage.length} to triage: no assignee, no milestone`)] : []),
+            ...(groups.untouched.length ? [plain(`${groups.untouched.length} untouched for ${UNTOUCHED_DAYS}+ days`)] : []),
+          ],
+        },
       ]
     }
 
-    const recap = (
-      <Box flexDirection="column" gap={1}>
-        <Box flexDirection="column">
-          <Text>{`Stage ${p.stage.current === null ? '—' : `${p.stage.current}${p.stage.name ? ` · ${p.stage.name}` : ''}`} · ${getStageSpan(p)}`}</Text>
-          {getObjectivesFact(p)}
-          <Text mono>{`${getProgressBar(p)} · ${themes.length} active work themes`}</Text>
-          {p.iteration && (
-            <Text color={p.iteration.isOverdue ? 'red' : undefined} wrap="truncate-end">
-              {`Iteration ${p.iteration.number} · ${p.iteration.done}/${p.iteration.planned} WPs · ends ${p.iteration.end || '—'} · ${p.iteration.goal}`}
-            </Text>
-          )}
-          <Text color={p.openBlockers ? 'red' : undefined}>{`Blockers ${p.openBlockers}`}</Text>
-          <Text color={p.nextReport.isOverdue ? 'red' : undefined}>{`Next report ${p.nextReport.due || '—'}${p.nextReport.isOverdue ? ' · overdue' : ''}`}</Text>
-          {getNotReadyLine(p)}
+    /** A count badge: a coloured background on Desktop, the coloured number elsewhere. */
+    const getBadge = (count: number | string, color?: string) => isDesktop
+      ? <Text size="footnote" weight="semibold" color={color ? 'white' : undefined} backgroundColor={color ?? 'gray'}>{` ${count} `}</Text>
+      : <Text color={color}>{String(count)}</Text>
+
+    /** One foldable row: dot, label, badge, ▸/▾; unfolded, its lines below. A row with nothing to show is a dim ✓ with its footnote. */
+    const getFoldRow = (id: string, label: string, count: number, color: string | undefined, body: () => unknown, clean = '') => {
+      if (!count) {
+        return (
+          <Box key={`row:${id}`} flexDirection="row" columnGap={1} alignItems="center" {...card}>
+            <Text color="green">✓</Text>
+            <Text dimColor>{label}</Text>
+            {clean !== '' && <Box flexShrink={1} minWidth={0}><Text size="footnote" dimColor wrap="truncate-end">{clean}</Text></Box>}
+          </Box>
+        )
+      }
+      const isOpen = openRow === id
+      return (
+        <Box key={`row:${id}`} flexDirection="column" {...card}>
+          <Box flexDirection="row" columnGap={1} alignItems="center">
+            {color !== undefined && <Text color={color}>●</Text>}
+            <Box flexGrow={1} flexShrink={1} minWidth={0}><Text wrap="truncate-end">{label}</Text></Box>
+            {getBadge(count, color)}
+            <Button key={`fold:${id}`} plain onPress={() => toggle(id)}>{isOpen ? '▾' : '▸'}</Button>
+          </Box>
+          {isOpen && <Box flexDirection="column" paddingLeft={2}>{body()}</Box>}
         </Box>
-        <Box flexDirection="column">
-          <Text bold>Tolerances</Text>
-          {p.tolerances.length === 0 && <Text dimColor>None set.</Text>}
-          {p.tolerances.map(t => (
-            <Box flexDirection="row" columnGap={1}>
-              <Text color={LIGHT_COLOR[t.light]}>●</Text>
-              <Text>{`${t.area}: ${t.used} / ${t.limit} ${t.unit}${t.isComputed ? ' · from work packages' : ''}`}</Text>
-            </Box>
-          ))}
+      )
+    }
+
+    /** A thin bar on Desktop, `▓░` text elsewhere. */
+    const getBar = (done: number, total: number, noun: string, options: { width?: number; color?: string; alt?: string } = {}) =>
+      Svg ? <Svg {...getProgressSvg(done, total, noun, { height: 4, ...options })} /> : <Text mono>{getTextBar(done, total)}</Text>
+
+    const stageDays = getStageDays(p, today)
+    const stageTitle = p.stage.current === null ? 'No stage' : `Stage ${p.stage.current}${p.stage.name ? ` · ${p.stage.name}` : ''}`
+    const daysText = stageDays ? `day ${stageDays.day} of ${stageDays.total}` : ''
+    const hero = (
+      <Box flexDirection="column">
+        <Box flexDirection="row" columnGap={1} alignItems="center">
+          <Text color={LIGHT_COLOR[p.light]}>●</Text>
+          <Text size="title" weight="semibold" bold={!isDesktop}>{p.name || p.path}</Text>
+          <Box flexShrink={1} minWidth={0}>
+            <Text size="footnote" dimColor wrap="truncate-end">{[p.code, p.profile, p.status].filter(Boolean).join(' · ')}</Text>
+          </Box>
         </Box>
-        <Box flexDirection="column">
-          {getAttention()}
+        <Box flexDirection="row" columnGap={1} flexWrap="wrap">
+          <Text size="footnote" weight="semibold" bold={!isDesktop}>{stageTitle}</Text>
+          <Text size="footnote" dimColor>{[getStageSpan(p), Svg ? '' : daysText].filter(Boolean).join(' · ')}</Text>
         </Box>
-        {p.unthemedNotes.length > 0 && (
-          <Box flexDirection="column">
-            <Text bold>Notes without a work theme</Text>
-            {p.unthemedNotes.map(note => getNoteLine(note, true))}
+        {Svg && stageDays && (
+          <Box flexDirection="row" columnGap={1} alignItems="center">
+            <Svg {...getProgressSvg(stageDays.day, stageDays.total, 'days', { width: DAYS_BAR, height: 4, color: SVG_COLOR.progress, alt: `${daysText} of the stage` })} />
+            <Text size="caption" dimColor>{daysText}</Text>
           </Box>
         )}
+        {p.iteration && (
+          <Text size="footnote" color={p.iteration.isOverdue ? 'red' : undefined} dimColor={!p.iteration.isOverdue} wrap="truncate-end">
+            {`Iteration ${p.iteration.number} · ${p.iteration.done}/${p.iteration.planned} WPs · ends ${p.iteration.end || '—'} · ${p.iteration.goal}`}
+          </Text>
+        )}
+        {p.errors.map(error => <Text color="red" wrap="truncate-end">{error}</Text>)}
       </Box>
     )
 
+    // Four tiles in a row: bordered boxes on Desktop, a wrapping line of labelled figures elsewhere. Red is the value's, never the border's.
+    const tiles = (
+      <Box flexDirection="row" columnGap={isDesktop ? 1 : 3} flexWrap={isDesktop ? undefined : 'wrap'}>
+        {getTiles(p).map(tile => isDesktop ? (
+          <Box key={`tile:${tile.id}`} flexDirection="column" width="25%" flexShrink={1} minWidth={0} {...card}>
+            <Text size="caption" dimColor>{tile.label}</Text>
+            <Text size="heading" weight="semibold" color={tile.isRed ? 'red' : undefined} wrap="truncate-end">{tile.value}</Text>
+            {tile.bar && getBar(tile.bar.done, tile.bar.total, tile.bar.noun, { width: TILE_BAR, color: tile.isRed ? SVG_COLOR.failed : undefined })}
+            {tile.caption !== '' && <Text size="caption" color={tile.isRed ? 'red' : undefined} dimColor={!tile.isRed}>{tile.caption}</Text>}
+          </Box>
+        ) : (
+          <Box key={`tile:${tile.id}`} flexDirection="row" columnGap={1}>
+            <Text dimColor>{tile.label}</Text>
+            {tile.bar && <Text mono>{getTextBar(tile.bar.done, tile.bar.total).split(' ')[0]}</Text>}
+            <Text color={tile.isRed ? 'red' : undefined}>{[tile.value, tile.caption].filter(Boolean).join(' ')}</Text>
+          </Box>
+        ))}
+      </Box>
+    )
+
+    // Overview, Board, Team, Work, then the rest: a More select on Desktop, buttons elsewhere. No counts in the labels.
+    const moreTabs = MORE_TABS.flatMap(id => tabs.filter(one => one.id === id))
+    const isOverview = !tab && !theme
+    const tabButton = (id: string, label: string, isOn: boolean) => (
+      <Button key={`tab:${id}`} variant={isOn ? 'primary' : 'secondary'} onPress={() => show(id === 'recap' ? '' : `tab:${id}`)}>{label}</Button>
+    )
+    const nav = (
+      <Box flexDirection="row" columnGap={1} flexWrap={isDesktop ? undefined : 'wrap'} alignItems="center">
+        {tabButton('recap', 'Overview', isOverview)}
+        {FIXED_TABS.map(([id, label]) => tabButton(id, label, tab?.id === id))}
+        {isDesktop && 'Select' in elements
+          ? (
+            <elements.Select
+              key="tab:more"
+              label="More"
+              options={moreTabs.map(one => ({ value: one.id, label: one.label }))}
+              value={moreTabs.some(one => one === tab) ? tab!.id : undefined}
+              onSelect={(value: string) => show(`tab:${value}`)}
+            />
+          )
+          : moreTabs.map(one => tabButton(one.id, one.label, tab === one))}
+      </Box>
+    )
+
+    const getTolerance = (t: Project['tolerances'][number]) =>
+      t.limit != null ? `${t.area} ${t.used}/${t.limit}${t.unit === 'hours' ? 'h' : ` ${t.unit}`}` : t.area
+    const areas = getAttentionAreas()
+    const overview = (
+      <Box flexDirection="column" gap={1}>
+        <Box flexDirection="column">
+          <Text weight="semibold" bold>Needs attention</Text>
+          <Box flexDirection="column" gap={isDesktop ? 0 : undefined}>
+            {areas.map(area => getFoldRow(area.id, area.label, area.lines.length, area.lines.some(line => line.color === 'red') ? 'red' : 'yellow', () => [
+              ...area.lines.map(line => <Text size="footnote" color={line.color} wrap="truncate-end">{line.text}</Text>),
+              ...(area.extra ? [<Text size="footnote" dimColor>{area.extra}</Text>] : []),
+            ], area.clean))}
+          </Box>
+        </Box>
+        <Box flexDirection="column">
+          <Text weight="semibold" bold>{`Work themes · ${themes.length}`}</Text>
+          {themes.length === 0 && (
+            <Text dimColor wrap="truncate-end">No work package linked: run /pm-link in the project's repo to see phases, commits and pull requests.</Text>
+          )}
+          {themes.map(({ id, title, delivery }) => {
+            const { summary, forge, phases } = delivery!
+            const items = getItemProgress(forge)
+            const count = summary.total ? `${summary.done}/${summary.total}` : items ? `${items.done}/${items.total}` : ''
+            return (
+              <Box key={`wt:${id}`} flexDirection="row" columnGap={1} alignItems="center" {...card}>
+                {phases.length > 0 && (Svg ? <Svg {...getSegmentSvg(phases.map(phase => phase.state))} /> : getPhaseBar(phases))}
+                <Text size="footnote" dimColor>{id}</Text>
+                <Box flexGrow={1} flexShrink={1} minWidth={0}>
+                  <Button key={`theme:${id}`} plain onPress={() => show(`theme:${id}`)}><Text wrap="truncate-end">{title || id}</Text></Button>
+                </Box>
+                {forge?.isReadyToClose && <Text color="green" size="footnote">ready to close</Text>}
+                {count !== '' && <Text size="footnote" dimColor>{count}</Text>}
+                <Text dimColor>›</Text>
+              </Box>
+            )
+          })}
+        </Box>
+        {p.unthemedNotes.length > 0 && getFoldRow('notes', 'Notes without a work theme', p.unthemedNotes.length, undefined, () => p.unthemedNotes.map(note => getNoteLine(note, true)))}
+        <Box flexDirection="row" columnGap={1} flexWrap="wrap">
+          <Text size="footnote" dimColor>Tolerances</Text>
+          {p.tolerances.length === 0 && <Text size="footnote" dimColor>none set</Text>}
+          {p.tolerances.map(t => <Text size="footnote" color={LIGHT_COLOR[t.light]}>{`● ${getTolerance(t)}`}</Text>)}
+        </Box>
+      </Box>
+    )
+
+    /**
+     * The work theme: head (id, title, a chip line, the status actions and Open file), the phases as a timeline with only the current
+     * one's outcome, the forge items with the open ones listed and the closed folded, then the commits and notes folded in one row.
+     */
     const getThemePanel = ({ id, title, status, delivery, path }: WorkPackage) => {
       const one = delivery!
+      const milestone = one.forge?.milestone
+      const chips = [
+        one.issue === null ? '' : `#${one.issue}${one.forge?.issue ? ` · ${one.forge.issue.state}` : ''}`,
+        milestone ? [`${milestone.title} ${milestone.closed}/${milestone.open + milestone.closed}`, milestone.due && `due ${getShortDate(milestone.due)}`].filter(Boolean).join(' · ')
+          : one.milestone && `milestone ${one.milestone}`,
+        one.items?.length ? `items ${one.items.join(' ')}` : '',
+      ].filter(Boolean)
+      const done = one.phases.filter(phase => phase.state === 'done').length
+      const current = /^Phase (\d+):/.exec(one.summary.current)?.[1]
+      const forge = getForgeItems(one.forge)
+      const total = forge ? forge.open.length + forge.closed.length : 0
+      const commitCount = one.commits.length
+      const blockers = [...one.commits.flatMap(commit => commit.notes), ...one.unlinkedNotes].filter(note => note.kind === 'blocker' && note.status === 'open').length
+      const getItemLine = (item: ForgeItem, isClosed = false) => (
+        <Box flexDirection="row" columnGap={1} alignItems="center" {...(isClosed ? {} : card)}>
+          <Text color={item.state === 'open' ? (item.kind === 'pr' ? 'cyan' : 'yellow') : item.state === 'merged' ? 'green' : 'gray'}>●</Text>
+          <Text size="footnote" dimColor>{getItemRef(item, item.kind)}</Text>
+          <Box flexGrow={1} flexShrink={1} minWidth={0}><Text dimColor={isClosed} wrap="truncate-end">{item.title}</Text></Box>
+          <Text size="footnote" dimColor>{item.state}</Text>
+        </Box>
+      )
       return (
-        <Box flexDirection="column">
-          <Text bold wrap="truncate-end">
-            {[`${id} ${title}`.trim(), one.issue === null ? '' : `#${one.issue}`, one.milestone && `milestone ${one.milestone}`, one.items?.length ? `items ${one.items.join(' ')}` : '', one.ref || one.branch, one.base && `over ${one.base}`]
-              .filter(Boolean).join(' · ')}
-          </Text>
-          <Box flexDirection="row" columnGap={1}>
-            <Text dimColor>{status}</Text>
-            {status === 'completed' && (
-              <Button key={`archive:${id}`} plain onPress={() => void editFromPane($, path, `Archive ${id}`, text => setWpStatus(text, id, 'archived'), getMilestoneNote(one.milestone))}>Archive</Button>
-            )}
-            {(status === 'in-progress' || status === 'authorized') && (
-              <Button key={`complete:${id}`} plain onPress={() =>
-                void editFromPane($, path, `Mark ${id} completed`, text => setWpStatus(text, id, 'completed'),
-                  `A decision of the Project Board: apply only if the Board has taken it.${getMilestoneNote(one.milestone, ' ')}`)}>
-                Mark completed
-              </Button>
-            )}
+        <Box flexDirection="column" gap={1}>
+          <Box flexDirection="column">
+            {p.errors.map(error => <Text color="red" wrap="truncate-end">{error}</Text>)}
+            <Box flexDirection="row" columnGap={1} alignItems="center">
+              <Text size="footnote" dimColor mono>{id}</Text>
+              <Box flexShrink={1} minWidth={0}><Text size="heading" weight="semibold" bold={!isDesktop} wrap="truncate-end">{title || id}</Text></Box>
+            </Box>
+            <Box flexDirection="row" columnGap={2} flexWrap="wrap">
+              <Text size="footnote" color={WP_COLOR[status] ?? 'white'}>{`● ${status}`}</Text>
+              {chips.map(chip => <Text size="footnote" dimColor>{chip}</Text>)}
+              {(one.ref || one.branch) !== '' && <Text size="footnote" dimColor mono>{one.ref || one.branch}</Text>}
+              {one.base !== '' && <Text size="footnote" dimColor>{`over ${one.base}`}</Text>}
+            </Box>
+            <Box flexDirection="row" columnGap={1} alignItems="center" marginTop={isDesktop ? 1 : 0}>
+              {status === 'completed' && (
+                <Button key={`archive:${id}`} variant="secondary" onPress={() => void editFromPane($, path, `Archive ${id}`, text => setWpStatus(text, id, 'archived'), getMilestoneNote(one.milestone))}>Archive</Button>
+              )}
+              {(status === 'in-progress' || status === 'authorized') && (
+                <Button key={`complete:${id}`} variant="secondary" onPress={() =>
+                  void editFromPane($, path, `Mark ${id} completed`, text => setWpStatus(text, id, 'completed'),
+                    `A decision of the Project Board: apply only if the Board has taken it.${getMilestoneNote(one.milestone, ' ')}`)}>
+                  Mark completed
+                </Button>
+              )}
+              {(status === 'in-progress' || status === 'authorized') && <Text size="footnote" dimColor>Board decision</Text>}
+              <Box flexGrow={1} />
+              <Button key={`file:${id}`} variant="secondary" onPress={() => void openFile($, path)}>Open file</Button>
+            </Box>
           </Box>
-          {one.forge?.issue && (
-            <Text wrap="truncate-end">{`#${one.forge.issue.number} · ${one.forge.issue.state} · ${one.forge.issue.title}`}</Text>
-          )}
-          {one.forge?.milestone && (
-            <Text wrap="truncate-end">
-              {[`${one.forge.milestone.title} ${one.forge.milestone.closed}/${one.forge.milestone.open + one.forge.milestone.closed}`, one.forge.milestone.due && `due ${one.forge.milestone.due}`].filter(Boolean).join(' · ')}
-            </Text>
-          )}
-          {one.forge?.milestoneItems && (() => {
-            const items = one.forge.milestoneItems
-            const open = items.filter(item => item.state === 'open')
-            const name = (item: (typeof items)[number]) => getItemRef(item, item.kind)
-            return [
-              <Text bold wrap="truncate-end">{`${items.length - open.length} of ${items.length} closed${open.length ? ` · still open: ${open.map(name).join(', ')}` : ' · nothing left open'}`}</Text>,
-              ...items.map(item => (
-                <Text color={ITEM_COLOR[item.state]} wrap="truncate-end">{`${name(item)} · ${item.state} · ${item.title}`}</Text>
-              )),
-            ]
-          })()}
-          {one.forge?.pulls.map(pull => (
-            <Text color={PULL_COLOR[pull.state]} wrap="truncate-end">{`PR #${pull.number} · ${pull.state} · ${pull.title}`}</Text>
-          ))}
-          {one.forge?.isReadyToClose && <Text color="green">ready to close</Text>}
-          <Text bold>Phases</Text>
-          {one.phases.length === 0 && <Text dimColor>{one.ref ? 'No phased plan on the branch.' : one.branch ? 'Branch not read.' : 'No branch linked.'}</Text>}
-          {one.objective && <Text wrap="wrap">{one.objective}</Text>}
-          {one.phases.map(phase => (
-            <Box key={`phase:${phase.number}`} flexDirection="column">
-              <Text color={PHASE_COLOR[phase.state]} wrap="truncate-end">{`Phase ${phase.number}: ${phase.title} · ${phase.state}`}</Text>
-              {phase.outcome && <Text dimColor wrap="wrap">{`  ${phase.outcome}`}</Text>}
+          <Box flexDirection="column">
+            <Box flexDirection="row" columnGap={1} alignItems="center">
+              <Text weight="semibold" bold>Phases</Text>
+              {one.phases.length > 0 && <Text size="footnote" dimColor>{`${done} of ${one.phases.length} done`}</Text>}
+              {!Svg && one.phases.length > 0 && getPhaseBar(one.phases)}
             </Box>
-          ))}
-          <Text bold>Commits and notes</Text>
-          {one.commits.length === 0 && <Text dimColor>None.</Text>}
-          {one.commits.map(commit => (
-            <Box key={`commit:${commit.sha}`} flexDirection="column">
-              <Text mono wrap="truncate-end">{`${commit.short} ${commit.subject}`}</Text>
-              {commit.notes.map(note => getNoteLine(note))}
+            {Svg && one.phases.length > 0 && <Svg {...getSegmentSvg(one.phases.map(phase => phase.state))} />}
+            {one.phases.length === 0 && <Text size="footnote" dimColor>{one.ref ? 'No phased plan on the branch.' : one.branch ? 'Branch not read.' : 'No branch linked.'}</Text>}
+            {one.objective && <Text size="footnote" dimColor wrap="wrap">{one.objective}</Text>}
+            {one.phases.map(phase => {
+              const isLoud = phase.state === 'in-progress' || phase.state === 'failed' || phase.state === 'blocked'
+              const isCurrent = String(phase.number) === current
+              return (
+                <Box key={`phase:${phase.number}`} flexDirection="column" {...card}>
+                  <Box flexDirection="row" columnGap={1} alignItems="center">
+                    <Text color={PHASE_COLOR[phase.state]} dimColor={phase.state === 'todo'}>{PHASE_GLYPH[phase.state]}</Text>
+                    <Box flexGrow={1} flexShrink={1} minWidth={0}>
+                      <Text weight={isCurrent ? 'semibold' : undefined} dimColor={!isLoud} wrap="truncate-end">{`${phase.number} · ${phase.title}`}</Text>
+                    </Box>
+                    {isLoud && <Text size="footnote" color={PHASE_COLOR[phase.state]}>{phase.state}</Text>}
+                  </Box>
+                  {isCurrent && phase.outcome && <Box paddingLeft={2}><Text size="footnote" dimColor wrap="wrap">{phase.outcome}</Text></Box>}
+                </Box>
+              )
+            })}
+          </Box>
+          {forge && total > 0 && (
+            <Box flexDirection="column">
+              <Box flexDirection="row" columnGap={1} alignItems="center">
+                <Text weight="semibold" bold>Forge</Text>
+                <Text size="footnote" dimColor>{`${forge.closed.length} of ${total} closed`}</Text>
+                {one.forge?.isReadyToClose && <Text size="footnote" color="green">ready to close</Text>}
+              </Box>
+              {getBar(forge.closed.length, total, 'forge items', { width: TILE_BAR * 2, alt: `${forge.closed.length} of ${total} forge items closed` })}
+              {forge.open.map(item => getItemLine(item))}
+              {forge.closed.length > 0 && (
+                <Box key="row:closed" flexDirection="column" {...card}>
+                  <Box flexDirection="row" columnGap={1} alignItems="center">
+                    <Button key="fold:closed" plain onPress={() => toggle('closed')}>{openRow === 'closed' ? '▾' : '▸'}</Button>
+                    <Text size="footnote" dimColor>{`${forge.closed.length} closed`}</Text>
+                  </Box>
+                  {openRow === 'closed' && <Box flexDirection="column" paddingLeft={2}>{forge.closed.map(item => getItemLine(item, true))}</Box>}
+                </Box>
+              )}
             </Box>
-          ))}
-          {one.unlinkedNotes.length > 0 && (
-            <Text dimColor>{one.ref ? 'Notes on commits not on the branch' : 'Branch not read'}</Text>
           )}
-          {one.unlinkedNotes.map(note => getNoteLine(note, true))}
+          {(commitCount > 0 || one.unlinkedNotes.length > 0) ? (() => {
+            const isOpen = openRow === 'commits'
+            return (
+              <Box key="row:commits" flexDirection="column" {...card}>
+                <Box flexDirection="row" columnGap={1} alignItems="center">
+                  <Box flexGrow={1} flexShrink={1} minWidth={0}><Text wrap="truncate-end">Commits and notes</Text></Box>
+                  <Text size="footnote" dimColor>{`${commitCount} ${commitCount === 1 ? 'commit' : 'commits'}`}</Text>
+                  {blockers > 0 && (isDesktop
+                    ? <Text size="footnote" weight="semibold" color="white" backgroundColor="red">{` ${blockers} ${blockers === 1 ? 'blocker' : 'blockers'} `}</Text>
+                    : <Text color="red">{`${blockers} ${blockers === 1 ? 'blocker' : 'blockers'}`}</Text>)}
+                  <Button key="fold:commits" plain onPress={() => toggle('commits')}>{isOpen ? '▾' : '▸'}</Button>
+                </Box>
+                {isOpen && (
+                  <Box flexDirection="column" paddingLeft={2}>
+                    {one.commits.map(commit => (
+                      <Box key={`commit:${commit.sha}`} flexDirection="column">
+                        <Text mono wrap="truncate-end">{`${commit.short} ${commit.subject}`}</Text>
+                        {commit.notes.map(note => getNoteLine(note))}
+                      </Box>
+                    ))}
+                    {one.unlinkedNotes.length > 0 && (
+                      <Text size="footnote" dimColor>{one.ref ? 'Notes on commits not on the branch' : 'Branch not read'}</Text>
+                    )}
+                    {one.unlinkedNotes.map(note => getNoteLine(note, true))}
+                  </Box>
+                )}
+              </Box>
+            )
+          })() : <Text size="footnote" dimColor>No commit on the branch.</Text>}
         </Box>
       )
     }
 
     return (
       <Box flexDirection="column" gap={1}>
-        {toolbar}
-        <Box flexDirection="column">
+        <Box flexDirection="row" justifyContent="space-between" columnGap={1}>
+          <Box flexDirection="row" columnGap={1} alignItems="center" flexShrink={1} minWidth={0}>
+            <Button key="back" plain onPress={() => select('')}><Text size="footnote" dimColor>Projects</Text></Button>
+            <Text size="footnote" dimColor>›</Text>
+            {theme
+              ? <Button key="tab:recap" plain onPress={() => show('')}><Text size="footnote" dimColor wrap="truncate-end">{p.name || p.path}</Text></Button>
+              : <Text size="footnote" weight="semibold" wrap="truncate-end">{p.name || p.path}</Text>}
+            {theme && <Text size="footnote" dimColor>›</Text>}
+            {theme && <Text size="footnote" weight="semibold">{theme.id}</Text>}
+          </Box>
           <Box flexDirection="row" columnGap={1}>
-            <Text color={LIGHT_COLOR[p.light]}>●</Text>
-            <Text bold>{p.name}</Text>
-            <Text dimColor>{[p.code, getStageLabel(p), p.status, `profile ${p.profile}`].filter(Boolean).join(' · ')}</Text>
-          </Box>
-          <Text dimColor wrap="truncate-start">{p.path}</Text>
-          {p.errors.map(error => <Text color="red" wrap="truncate-end">{error}</Text>)}
-          <Button key="session" plain onPress={() => void openSession($, p)}>Open session</Button>
-        </Box>
-
-        <Box flexDirection="column">
-          <Text bold>Work themes</Text>
-          {themes.length === 0 && (
-            <Text dimColor wrap="truncate-end">No work package linked: run /pm-link in the project's repo to see phases, commits and pull requests.</Text>
-          )}
-          <Box flexDirection="row" columnGap={1} flexWrap="wrap">
-            {themes.map(({ id, delivery }) => (
-              <Button key={`theme:${id}`} variant={themeId === id ? 'primary' : 'secondary'} onPress={() => show(`theme:${id}`)}>
-                {[id, getThemeProgress(delivery!)].filter(Boolean).join(' ')}
-              </Button>
-            ))}
+            <Button key="session" variant="secondary" onPress={() => void openSession($, p)}>💬</Button>
+            <Button key="refresh" variant="secondary" onPress={() => void reload($, true)}>{state.isLoading ? '…' : '🔄'}</Button>
+            <Button key="browser" variant="secondary" onPress={() => void openBoard($)}>🌐</Button>
           </Box>
         </Box>
-
-        <Box flexDirection="row" columnGap={1} flexWrap="wrap">
-          <Button key="tab:recap" variant={!tab && !theme ? 'primary' : 'secondary'} onPress={() => show('')}>Recap</Button>
-          {tabs.map(one => (
-            <Button key={`tab:${one.id}`} variant={tab === one ? 'primary' : 'secondary'} onPress={() => show(`tab:${one.id}`)}>
-              {`${one.label} ${one.count}`}
-            </Button>
-          ))}
-        </Box>
-
-        {theme ? getThemePanel(theme) : tab ? <Box flexDirection="column">{tab.render()}</Box> : recap}
+        {theme ? getThemePanel(theme) : [hero, tiles, nav, tab ? <Box flexDirection="column">{tab.render()}</Box> : overview]}
       </Box>
     )
   })

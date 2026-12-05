@@ -67,7 +67,7 @@ test('the pane Activity tab shows the milestones with their work package, the pu
 
   const ui = await $.ui.mount(PANE)
   await ui.press({ key: 'open:/t/gh' })
-  await ui.press({ key: 'tab:activity' })
+  await ui.select({ key: 'tab:more', value: 'activity' })
   for (const block of ['Milestones', 'Pull requests', 'Issues']) expect(await ui.find({ type: 'Text', text: block })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /^v1 · 3\/4 · due 2026-12-01 · stalled 0 · in review 0$/ })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /^v2 · 0\/1 · stalled 0 · in review 0$/ })).toBeTruthy()
@@ -84,6 +84,7 @@ test('the pane Activity tab shows the milestones with their work package, the pu
 
   // The work package of v1 opens its work theme.
   await ui.press({ key: 'milestone-wp:v1' })
-  expect(await ui.find({ type: 'Text', text: /^WP-02 Dashboard · milestone v1/ })).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: 'Dashboard' }))?.props.size).toBe('heading')
+  expect(await ui.find({ type: 'Text', text: /^(milestone )?v1\b/ })).toBeTruthy()
   await ui.unmount()
 })

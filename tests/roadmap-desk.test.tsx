@@ -102,7 +102,7 @@ test('the Work packages tab groups the work packages by horizon and the generate
   await ui.press({ key: 'move:WP-04' })
   expect(asked.at(-1)).toContain('Move WP-04 WP-04 title (off the roadmap) to? It goes last there')
   expect(written['/t/road/.pm/work-packages/WP-04.md']).toBe(wpText('WP-04', 'draft', 'horizon: now\nrank: 3\n'))
-  await ui.press({ key: 'tab:documents' })
+  await ui.select({ key: 'tab:more', value: 'documents' })
   expect(await ui.find({ type: 'Button', text: 'Roadmap · draft' })).toBeTruthy()
   expect(await ui.find({ type: 'Button', text: 'Roadmap (external) · draft' })).toBeTruthy()
   await ui.press({ key: 'back' })

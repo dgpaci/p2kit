@@ -256,6 +256,6 @@ declare module 'claude-code' {
     // `selected` is the path of the project the pane drills into; '' shows the overview.
     // `view` is that project's body: '' the recap, `tab:<id>`, `theme:<WP-id>`.
     // `members` are the people the Team tab shows; empty shows everyone. `notReadyOnly` keeps the not-ready issues in the Activity tab.
-    p2kit: { projects: Shaped<Project[]>; selected: Shaped<string>; view: Shaped<string>; members: Shaped<string[]>; notReadyOnly: Shaped<boolean>; meta: Shaped<Meta> }
+    p2kit: { projects: Shaped<Project[]>; selected: Shaped<string>; view: Shaped<string>; members: Shaped<string[]>; notReadyOnly: Shaped<boolean>; unfolded: Shaped<string>; folded: Shaped<string>; choice: Shaped<string>; meta: Shaped<Meta> }
   }
 }

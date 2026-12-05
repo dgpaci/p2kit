@@ -258,7 +258,9 @@ linked, and the assignees' logins or a red `unassigned`. A completed or archived
 open items is flagged `reopened: N open`. The last lane, *Unplanned*, holds the open issues and
 pull requests with no milestone or a milestone of no work package; its size is the tab count.
 Lanes carry `data-wp` (`''` for Unplanned) and cards `data-number`, for drag and drop to come. The
-pane shows the same lanes as text, one line per non-empty column.
+pane shows the same lanes as cards, one open at a time (the first work-package lane with open items by default): the open
+one has a closed/total bar, a To do / In progress / Review filter with counts and one row per item of the chosen column;
+a folded one counts its columns. Unplanned there is a signal: an amber `<n> open` badge and `in no work package · <k> unassigned`.
 
 ### Metrics
 
@@ -332,7 +334,8 @@ phase; a branch that resolves neither way is the error `WP-<nn>: branch <branch>
 The work theme's detail lists each phase with **what it adds**: the phase's `> Done:` summary once
 the phase closed, else its `- Done:` criterion, the opening check (`… GREEN — `) and code quotes
 dropped; above the phases, the plan's `## Objective` paragraph. The commits of the branch are not
-listed: only the ones carrying a note (below).
+listed: only the ones carrying a note (below). The Desktop pane shows the outcome of the current phase only, and folds
+the commits with their notes into one row.
 
 With no phased plan, a work package linked to a `milestone` shows a bar of the milestone's items
 closed (closed issues and merged or closed pull requests) over all of them, `<closed>/<total>
@@ -552,7 +555,8 @@ high open risk (score 6 or more) not covered under *Unmanaged risks* in Needs at
 counted there (`<n> covered risks wait for your closure`). An adequate verdict never closes a risk:
 it stays `open` until the user confirms the closure in chat and `/pm-risk` writes `status: closed`. The Risks section of
 the Registers tab shows the response and the verdict next to each risk, red on any open risk not
-covered. The `high risks` count of the overview row counts only the high open risks not covered.
+covered; the pane shows one register at a time (a select on Desktop) and each open risk with a score badge — red for a high
+risk not covered, amber from 3, green below — its response line red only on that high uncovered risk, the closed ones folded. The `high risks` count of the overview row (in the pane, the red signal `<n> high risks` of the project card) counts only the high open risks not covered.
 
 ### `registers/issues.yaml`
 
@@ -1082,6 +1086,14 @@ that the milestone stays open), close /
 reopen on a note, each confirmed in a dialog showing the line; move / place in the Work packages tab,
 which puts the work package last in the horizon chosen by the Place rule, the choice being the
 confirmation.
+
+The pane's project view (issue #122): a breadcrumb (`Projects › <name>`), the hero (stage, span, a bar of the stage's
+elapsed days, the iteration), four tiles — work packages, objectives, effort, next report, red only in their value — and
+the tabs Overview (the Recap below), Board, Team, Work, with Activity, Documents, Registers and Metrics in a *More*
+select on Desktop (buttons elsewhere), no counts in the labels. Its Overview folds Needs attention into three rows with a
+count badge, one open at a time, a clean area a dim ✓; then the work themes one per line, the notes of no work theme
+folded, and the tolerances as one row of coloured dots. Board opens one lane at a time with a column filter, and
+Registers shows one register at a time, picked among the non-empty ones; the empty ones share one `Empty:` line.
 
 ## Desk layout
 

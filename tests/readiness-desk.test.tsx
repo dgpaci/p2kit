@@ -50,7 +50,7 @@ function mockDesk(on: Parameters<Parameters<typeof test>[1]>[1], gh: string[][])
 test('open issues missing a readiness heading are counted, marked notready and filtered, in the pane', async ($, on) => {
   // wf:contract: loadProjects sets each assigned forge issue's `missing` (getMissingHeadings of its body against the project's headings in force),
   // wf:contract: [] on an unassigned one (issue #115), and Project.notReady = the open issues with something missing. Only GETs reach the forge: the check writes nothing.
-  // wf:contract: Pane: the overview and the recap show "notready <N>" when N > 0, nothing when 0. In the Activity tab and the Team tab
+  // wf:contract: Pane: the project card shows the amber signal "<N> not ready" and the recap "notready <N>" when N > 0, nothing when 0. In the Activity tab and the Team tab
   // wf:contract: a not-ready issue's line ends with " · notready". The `filter:notready` button ("Not ready only") keeps only those issues
   // wf:contract: in the Activity tab; the filter is reset when another project is opened or the pane goes back to the overview.
   const gh: string[][] = []
@@ -73,11 +73,11 @@ test('open issues missing a readiness heading are counted, marked notready and f
   expect(gh.every(argv => argv.length === 3 && argv[1] === 'api')).toBe(true)
 
   const ui = await $.ui.mount(PANE)
-  expect(await ui.find({ type: 'Text', text: 'notready 1' })).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: '1 not ready' }))?.props.color).toBe('yellow')
   await ui.press({ key: 'open:/t/gh' })
-  expect(await ui.find({ type: 'Text', text: 'notready 1' })).toBeTruthy()
+  await ui.press({ key: 'fold:issues' })
   expect(await ui.find({ type: 'Text', text: '1 in progress, not ready' })).toBeTruthy()
-  await ui.press({ key: 'tab:activity' })
+  await ui.select({ key: 'tab:more', value: 'activity' })
   expect(await ui.find({ type: 'Text', text: /#1 Ready$/ })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /#2 Bare · notready$/ })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /#3 Empty$/ })).toBeTruthy()
@@ -90,7 +90,7 @@ test('open issues missing a readiness heading are counted, marked notready and f
   // The filter does not survive leaving the project.
   await ui.press({ key: 'back' })
   await ui.press({ key: 'open:/t/gh' })
-  await ui.press({ key: 'tab:activity' })
+  await ui.select({ key: 'tab:more', value: 'activity' })
   expect(await ui.find({ type: 'Text', text: /#1 Ready$/ })).toBeTruthy()
   await ui.unmount()
 })
