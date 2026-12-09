@@ -41,9 +41,11 @@ badge. The Team tab shows the roles on top, then each person with the
   and to merge as median and p90 — and the weekly throughput. Work packages may carry estimated
   and actual effort in hours: the desk shows each one's deviation and the current stage's, which
   feeds an `effort` tolerance. The actual comes from the timesheets once there are any: a clock on
-  the browser desk records your own time on a project, an issue or a meeting, kept on your machine
-  with the development sessions other tools log, until `/pm-log` or the desk's *Close the day…* writes the day to your
-  timesheet in `.pm/timesheets/` (and, on Forgejo, to the issues' tracked times). The Work packages tab groups them in Now, Next, Later and Not placed
+  the browser desk records your own time on a project, an issue or a meeting, and the time you spend on a project's
+  board is recorded on its own as desk presence; both are kept on your machine with the development sessions other
+  tools log, until `/pm-log` or the desk's *Close the day…* writes the day to your timesheet in `.pm/timesheets/`, each
+  line rounded up to a quarter of an hour (and, on Forgejo, to the issues' tracked times). A day never logged shows
+  under *Days not logged* in Needs attention, where *Catch up…* proposes its forge events and its time. The Work packages tab groups them in Now, Next, Later and Not placed
   (`/pm-roadmap`, or drag and drop in the browser page); in Documents, in the
   browser with the helper, a Markdown document opens rendered as a page styled like the desk; and
   Registers holds risks (with their response and Claude's verdict on it), approvals, problems (the PRINCE2 issue register),
@@ -56,10 +58,11 @@ badge. The Team tab shows the roles on top, then each person with the
   then reads only those items, names each with its repo (`genropy#498`) and adds the repos up on the
   Board, Team, Activity and Metrics; a work package names its issues and pull requests one by one in
   `items:`, and the desk actions run on each item's own repo.
-- **Actions on the desk.** Archive or complete a work package, place it on the roadmap by drag and
+- **Actions on the desk.** Archive or complete a work package (on the browser page, its open milestone is closed on the
+  forge too), place it on the roadmap by drag and
   drop, link it, close a note, package issues, attach an item — or all the checked ones — to a work package, create an issue,
-  assign or unassign checked items, give checked Daily Log actions an owner, add a Daily Log entry, a problem or a risk, close
-  the day's time, commit the project's `.pm/` changes (only those; push on a second confirm): each
+  assign or unassign checked items, give checked Daily Log actions an owner (an action linked to an issue moves the owner onto
+  its assignees), add a Daily Log entry, a problem or a risk, close the day's time or catch up on a day not logged, commit the project's `.pm/` changes (only those; push on a second confirm): each
   shows the change and writes it on Confirm, without opening a session. After a write the page redraws in place within
   seconds, keeping its tab, filters and selections (a dialog left open holds a reload for a newer desk version until it
   closes): only a write to the forge reads that project's forge again; text — reports, digests, presentations — is still

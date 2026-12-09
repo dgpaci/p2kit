@@ -6,8 +6,9 @@ do the work:
 - **Skills** that draft the management documents — brief, plan, reports, digests, retrospectives —
   from what you tell Claude and from the state of the forge. Claude prepares; you, as the Project
   Board's voice, decide. Nothing is approved until you say so in chat.
-- **The project desk**, a pane in Claude Desktop (and the same page in the browser) that shows every
-  project at a glance: stage, objectives, work packages, who is doing what, what is stuck.
+- **The project desk**, a pane in Claude Desktop that shows every project at a glance — stage,
+  objectives, work packages, who is doing what, what is stuck — and a fuller page in the browser that
+  also carries the day's actions. The screenshots below are of the browser page.
 
 All the data lives in `.pm/` inside the project's own repository, versioned with the code. There is
 no server and no database.
@@ -19,9 +20,11 @@ The screenshots below come from a demo project, *Webshop renewal*, on the fictio
 
 | You need to… | p2kit gives you |
 |---|---|
-| turn an idea into a project | `/pm-start-up` (Project Brief with measurable objectives), `/pm-initiate` (PID and first stage plan) |
+| turn an idea into a project | `/pm-start-up` (Project Brief with measurable objectives), `/pm-initiate` (PID and first stage plan), `/pm-register` to put it on the desk |
 | split the work | work packages (`.pm/work-packages/WP-nn.md`), each tied to a forge milestone or issue — `/pm-package`, `/pm-issue`, `/pm-link` |
 | decide what comes first | `/pm-roadmap`: Now / Next / Later, plus a version for outsiders with no internal ids |
+| work in timeboxes | `/pm-iterate`: open and close an iteration of the stage — goal, dates, work packages, what was delivered |
+| follow a work package's branch | `/pm-note`: internal notes (follow-up, blocker) on its commits; `/pm-archive` once it is completed |
 | know where things stand | the desk, refreshed from git and the forge (GitHub or Forgejo) |
 | see who is overloaded or stuck | the Team tab: each person's items, WIP limit, stalled reviews |
 | report | `/pm-digest` (weekly, for the alignment meeting), `/pm-report` (Highlight Report for the Board), `/pm-document` (exception, end stage, end project and other reports, specs, manuals) |
@@ -83,7 +86,8 @@ package or assign many at once), **Documents** (the `.pm/` products; a Markdown 
 readable HTML page when the desk helper serves the page), **Registers** (risks with their response
 and Claude's verdict on it, approvals, problems, lessons, iterations, then the Daily Log, each kind
 of entry in its own colour, newest first, filterable by day, kind and text, its open actions checked and given
-an owner with *Assign to…*, which offers every person of `roles` and `team.people`; a high risk stays under *Unmanaged
+an owner with *Assign to…*, which offers every person of `roles` and `team.people` (an action linked
+to an issue moves the owner onto that issue's assignees); a high risk stays under *Unmanaged
 risks* in *Needs attention* until its response is adequate, then is only counted until you confirm the closure).
 
 **The project head** (browser page with the helper) carries the day's routine: *⏱ Start clock* records
@@ -129,7 +133,8 @@ both at the same time. Take issue #12 of WP-02, *Three-step checkout*.
    and the forge closes #12. *p2kit:* the milestone's Done count goes up.
 6. **Closing the work package.** When every pull request of the work package is merged and none is
    open, the desk marks it `ready to close`. Declaring it `completed` is a Board decision: Giulia
-   does it from the desk (or tells Claude), then *Archive* takes it off the work themes.
+   does it from the desk (or tells Claude), then *Archive* takes it off the work themes. On the
+   browser page both also close the work package's milestone on the forge, if it is still open.
    `/pm-present` can turn it into release notes for the users.
 
 ## What Claude does not do
