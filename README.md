@@ -78,6 +78,11 @@ badge. The Team tab shows the roles on top, then each person with the
   *Claude token* on the desk head (or in the dialog when the conversation asks for it); it is kept in the macOS Keychain and lasts a year.
   In the browser the writes need **Python 3** (a standard-library helper the mod starts); without
   it the page writes nothing and the dialogs open Claude only. What acts directly and why: [docs/scope.md](docs/scope.md).
+- **Desktop app.** The same desk also runs as a Claude artifact installed as an app (🖥 on the pane). It reads the registered
+  projects and their forge from your Mac with the mod's own code, and writes `.pm/` on the desk's actions: placing, status,
+  link, notes, log, problems, risks. It needs no Python helper. It does not write the forge yet, and has no clock and no
+  conversations with Claude: for those use the browser desk (🌐). Each user publishes their own copy with `/pm-app`, then
+  installs it from the Claude desktop app.
 - **Work themes.** The work packages of a stage run in parallel; one linked with `/pm-link` to an
   issue, a milestone, a branch or issues and pull requests named one by one (`items:`) shows the phases of the phased-workflow plan found on its branch,
   each with what it adds, read with local git — or, with no plan, a bar of its milestone's closed
@@ -111,6 +116,7 @@ badge. The Team tab shows the roles on top, then each person with the
 | `/pm-problem` | adds a problem to the Problems register; on request writes its report for the Board — impact, options, recommendation — saves it after your OK (`.pm/reports/`) and records the Board's decision once you state it |
 | `/pm-document` | drafts a report no other skill writes (exception, checkpoint, end stage, end project, lessons) or a free project document in a `documents:` folder, saved after your OK |
 | `/pm-register` | adds the current repo to the project desk (`~/.config/p2kit/projects.yaml`) |
+| `/pm-app` | publishes or updates your own copy of the desk desktop app and records its link (`~/.claude/p2kit/app.json`), so 🖥 opens it |
 
 `/pm-desk` opens the pane.
 
@@ -130,6 +136,12 @@ claude plugin test .
 
 ```bash
 python3 -m unittest discover -s server
+```
+
+After a change under `hooks/` that the desk uses, rebuild the desktop app's page (`artifact/index.html`) and republish it with `/pm-app`:
+
+```bash
+sh artifact/build.sh
 ```
 
 ## License

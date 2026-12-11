@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>p2kit desk</title>
+<meta name="claude:search" content="A project desk for p2kit projects that runs as a desktop app: it reads each registered project's .pm folder from disk and its forge, and draws the same board as the p2kit plugin. Drag and drop, status and register entries write the .pm files; a top bar shows the load state and a refresh button.">
+<script type="application/json" id="claude-artifacts-manifest">{"permissions": ["full-access"]}</script>
+<style>
+/* VOICE  quiet tool chrome; the board is the page
+   IDEA   a desk lamp over the existing p2kit board: one thin bar, then the board itself
+   PICTURE the board in a full-height frame
+   COLOUR and TYPE system font, ink on white, one brick accent for errors
+   LAYOUT 40px bar (drag strip in the app), board below */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#161616);--ink:light-dark(#1b1b1b,#e8e8e8);--dim:light-dark(#6b6b6b,#9a9a9a);--line:light-dark(#e3e3e3,#2c2c2c);--err:#c8371e}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;display:flex;flex-direction:column;overflow:hidden}
+header{display:flex;align-items:center;gap:12px;padding:0 14px 0 84px;height:40px;border-bottom:1px solid var(--line);app-region:drag;flex:none}
+header b{font-weight:600}
+#status{color:var(--dim);flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#status.err{color:var(--err)}
+button{app-region:no-drag;font:inherit;padding:5px 12px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--ink);cursor:pointer}
+button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+button:disabled{opacity:.5;cursor:default}
+main{flex:1;position:relative}
+iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff}
+#intro{max-width:560px;margin:12vh auto;padding:0 20px}
+#intro h1{font-size:28px;line-height:1.1;margin:0 0 12px}
+#intro p{color:var(--dim);margin:0 0 18px}
+#errors{position:absolute;right:14px;bottom:14px;max-width:min(520px,90%);max-height:40%;overflow:auto;background:var(--bg);border:1px solid var(--err);border-radius:8px;padding:10px 12px;font-size:12px;display:none}
+@media(max-width:600px){header{padding-left:14px}}
+</style>
+</head>
+<body>
+<header><b>p2kit desk</b><span id="status">Starting…</span><button id="errbtn" hidden></button><button id="refresh" hidden>Refresh</button></header>
+<main>
+  <div id="intro">
+    <h1>The p2kit project desk, as a desktop app</h1>
+    <p id="introText">It reads the projects listed in ~/.config/p2kit/projects.yaml, their .pm folders and their forge, and draws the same board as the plugin.</p>
+    <button id="action" hidden></button>
+  </div>
+  <div id="errors"></div>
+</main>
+<script>/*BUNDLE*/</script>
+<script type="module">
+{
+  const $ = id => document.getElementById(id)
+  const status = (text, isError) => { $('status').textContent = text; $('status').classList.toggle('err', !!isError) }
+  const action = (label, onclick) => { const b = $('action'); b.hidden = false; b.textContent = label; b.onclick = onclick }
+
+  const drawIcon = () => {
+    const c = document.createElement('canvas'); c.width = c.height = 256
+    const g = c.getContext('2d')
+    g.fillStyle = '#1f3a5f'; g.beginPath(); g.roundRect(8, 8, 240, 240, 52); g.fill()
+    const cols = [[44, 3, '#e7e4df'], [104, 2, '#e7e4df'], [164, 4, '#c8371e']]
+    for (const [x, n, color] of cols) for (let i = 0; i < n; i++) { g.fillStyle = color; g.beginPath(); g.roundRect(x, 52 + i * 40, 48, 30, 6); g.fill() }
+    return c.toDataURL('image/png')
+  }
+
+  let desktop = null, desk = null, loading = false
+  const backend = () => ({
+    home: '',
+    readFile: path => desktop.fs.readFile(path, 'utf8'),
+    readdir: path => desktop.fs.readdir(path),
+    exists: path => desktop.fs.exists(path),
+    exec: (command, { input, timeout } = {}) => desktop.childProcess.exec(command, { input, timeout: timeout ?? 30000 }),
+    writeFile: (path, text) => desktop.fs.writeFile(path, text, 'utf8'),
+    mkdir: path => desktop.fs.mkdir(path, { recursive: true }),
+    rename: (from, to) => desktop.fs.rename(from, to),
+    open: path => desktop.shell.openPath(path),
+  })
+
+  // The board in the frame reaches the desk with fetch: the bridge it carries sends every '/…' call here.
+  async function load(forced) {
+    if (loading) return
+    loading = true; $('refresh').disabled = true
+    const started = Date.now()
+    status('Reading projects and forge…')
+    try {
+      if (!desk) { const b = backend(); b.home = await desktop.os.homedir(); desk = window.p2kitDesk = P2kit.makeDesk(b, line => console.log(line)) }
+      await desk.refresh(forced)
+      const { html, count, errors } = desk.state
+      // The frame is drawn once: afterwards the board redraws itself in place from '/', keeping its route and filters.
+      if (!document.querySelector('iframe')) {
+        const frame = document.createElement('iframe')
+        frame.srcdoc = html
+        $('intro').remove(); document.querySelector('main').prepend(frame)
+      }
+      status(`${count} projects · read in ${((Date.now() - started) / 1000).toFixed(1)} s at ${new Date().toLocaleTimeString()} · writes .pm/ only, nothing committed`)
+      $('errors').textContent = errors.join('\n'); $('errors').style.whiteSpace = 'pre-wrap'
+      $('errbtn').hidden = !errors.length; $('errbtn').textContent = `${errors.length} warnings`
+      $('refresh').hidden = false
+    } catch (error) {
+      status(`Cannot read the desk: ${error.message}`, true)
+      if (String(error.message).startsWith('EPERM')) action('Allow access to files', () => load(true))
+    } finally {
+      loading = false; $('refresh').disabled = false
+    }
+  }
+
+  $('refresh').onclick = () => load(true)
+  $('errbtn').onclick = () => { const e = $('errors'); e.style.display = e.style.display === 'block' ? 'none' : 'block' }
+
+  const start = async () => {
+    desktop = await claude.use('desktop')
+    if (!desktop?.fs) {
+      const offer = async state => {
+        if (state === 'opened' || state === 'cancelled') return
+        const open = state === 'installed' && desktop?.install.open
+        if (open || state === 'available') {
+          status(open ? 'Installed' : 'Not installed')
+          $('introText').textContent += ' It needs the desktop app: files and commands are not reachable from a browser tab.'
+          action(open ? 'Open app' : 'Install as app', () => desktop.install[open ? 'open' : 'request']().then(offer, e => status(e.message, true)))
+        } else {
+          status('Desktop app only')
+          $('introText').textContent += ' This page works only in its desktop app: install it from the Claude desktop app, then open it from your apps.'
+        }
+      }
+      return offer(await desktop?.install.state())
+    }
+    desktop.app.dock.setIcon(drawIcon()).catch(() => {})
+    desktop.window.setOptions({ titleBarStyle: 'hiddenInset', dragHeight: 40, width: 1280, height: 860 }).catch(() => {})
+    const state = await desktop.permissions.state('full-access').catch(() => 'unavailable')
+    if (state === 'granted') return load(true)
+    status(state === 'denied' ? 'File access was refused' : 'Needs access to files and commands')
+    if (state === 'denied') return action('Manage permissions', () => desktop.permissions.manage())
+    action('Allow access and load', () => load(true))
+  }
+  start().catch(error => status(error.message, true))
+  setInterval(() => { if (desk && document.querySelector('iframe')) load(false) }, 2 * 60 * 1000)
+}
+</script>
+</body>
+</html>
