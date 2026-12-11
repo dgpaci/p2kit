@@ -73,3 +73,7 @@ approvals:
     by: Davide Paci
     date: 2026-12-02
     note: "stage 3 Hosted desk for WP-06, 2026-12-02 to 2026-12-31, stated in chat"
+  - decision: authorize-wp-07
+    by: Davide Paci
+    date: 2026-12-11
+    note: "WP-07 Delivery discipline authorized in stage 3, due 2026-12-31, estimate 12 h, horizon now; stated in chat"

@@ -23,3 +23,11 @@ risks:
     response: reduce
     owner: Davide Paci
     status: open
+  - id: R-004
+    title: WP-07 and WP-06 Macro 5 share stage 3, which ends 2026-12-31 with 3 h of effort tolerance
+    category: threat
+    probability: medium
+    impact: medium
+    owner: Davide Paci
+    status: open
+    cause: "seven WP-07 steps planned in under three weeks next to the hosted desk's cutover"
