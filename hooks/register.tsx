@@ -2,6 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer } from 'claude-code'
 
 import { openFile, openSession } from './actions'
+import { openApp } from './app'
 import { getOpenBlockers, renderBoard } from './board'
 import type { CommitNote, DailyEntry, Light, Phase, PhaseState, Project, Risk, TeamStatus, WorkPackage } from '../types'
 import { EditError, placeWp, setNoteStatus, setWpStatus } from './edits'
@@ -397,6 +398,7 @@ export const register: Register = on => {
             <Box flexDirection="row" columnGap={1}>
               <Button key="refresh" variant="secondary" onPress={() => void reload($, true)}>🔄</Button>
               <Button key="browser" variant="secondary" onPress={() => void openBoard($)}>🌐</Button>
+              <Button key="app" variant="secondary" onPress={() => void openApp($).then(line => $.ui.toast(line))}>🖥</Button>
             </Box>
           </Box>
           {errors}

@@ -116,3 +116,10 @@ allowed.
   (they ignore `weight`) and `▓░` text bars. Cards keep the dim border always, red only in text (a red border looked bad). Pure helpers
   (bars, colours, texts shared by several views) live in `hooks/pane-kit.ts`; folding state is the `folded` atom (one key open) and
   `choice` (Board column, picked register), both reset by `show`/`select`/`openTheme`.
+- The desktop app (`artifact/`, added 2026-12-11) runs `hooks/project.ts:loadProjects` and `hooks/board.ts:renderBoard`
+  unchanged behind a `$` shim over the artifact `desktop` API (`artifact/engine.ts`); its `/action` takes its rules from
+  `hooks/edits.ts` (`artifact/actions.ts`). `artifact/index.html` is built by `artifact/build.sh` and committed: rebuild it after a
+  change under `hooks/` and republish with `/pm-app`, or the app shows an older desk. The board runs in an `<iframe srcdoc>`: a
+  relative URL there resolves against the parent page, so the bridge script rewrites `history.replaceState` onto `about:srcdoc`.
+  Without that rewrite every navigation click dies silently. The artifact's CSP blocks fetch to other hosts, so Forgejo is read
+  with `curl`, its token passed on stdin.

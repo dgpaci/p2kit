@@ -38,6 +38,11 @@ The screenshots below come from a demo project, *Webshop renewal*, on the fictio
 
 ## The desk
 
+The desk opens from the pane in three places: the pane itself, the browser page (🌐) and the desktop app (🖥).
+The desktop app is a Claude artifact you install once: publish your copy with `/pm-app`, open its link in the Claude
+desktop app and choose *Install as app*. It shows the same desk and writes `.pm/` on the desk's actions. For forge writes,
+the clock and conversations with Claude, use the browser page.
+
 **Overview** — one row per project, its work themes (the work packages being delivered) below.
 The dot is the worst tolerance light; badges flag what needs you: an issue not ready, a person over
 their WIP limit, an open blocker.
