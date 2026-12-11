@@ -5,6 +5,8 @@ description: Run the retrospective of an iteration or a stage — the previous a
 
 # Retrospective
 
+**Hosted project:** if `.pm/project.yaml` carries `hosted:` with a `desk` URL, stop before writing anything and follow `${CLAUDE_PLUGIN_ROOT}/docs/hosted.md`: refuse, and point the user to that URL or the `p2kit-desk` MCP tools.
+
 A retrospective looks back on one iteration (or on the stage, without iterations) and leaves
 lessons and actions in the Lessons Log; the desk shows the last retrospective in the row and the
 open actions in Needs attention and the Lessons tab (docs/pm-schema.md →

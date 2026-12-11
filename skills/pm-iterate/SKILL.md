@@ -5,6 +5,8 @@ description: Open or close a timeboxed iteration of the current stage — number
 
 # Open or close an iteration
 
+**Hosted project:** if `.pm/project.yaml` carries `hosted:` with a `desk` URL, stop before writing anything and follow `${CLAUDE_PLUGIN_ROOT}/docs/hosted.md`: refuse, and point the user to that URL or the `p2kit-desk` MCP tools.
+
 An iteration is a timebox with a goal across the work packages of the current stage; the desk
 shows the open one in the row, the recap and the Iterations tab (docs/pm-schema.md →
 *`registers/iterations.yaml`*). This skill writes only `.pm/registers/iterations.yaml`, one entry

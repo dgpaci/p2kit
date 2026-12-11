@@ -5,6 +5,8 @@ description: Start a p2kit project in the current repo — turn a project mandat
 
 # Starting up a project
 
+**Hosted project:** if `.pm/project.yaml` carries `hosted:` with a `desk` URL, stop before writing anything and follow `${CLAUDE_PLUGIN_ROOT}/docs/hosted.md`: refuse, and point the user to that URL or the `p2kit-desk` MCP tools.
+
 Turn the mandate into the two files that let the Executive decide whether to initiate the project:
 `.pm/project.yaml` and `.pm/brief.md`. You prepare; the Executive decides. The schema is
 `docs/pm-schema.md` at the plugin root (two levels up from this skill's folder) — read it before

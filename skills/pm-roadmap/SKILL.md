@@ -5,6 +5,8 @@ description: Place the open work packages of a p2kit project in a Now / Next / L
 
 # Now / Next / Later roadmap
 
+**Hosted project:** if `.pm/project.yaml` carries `hosted:` with a `desk` URL, stop before writing anything and follow `${CLAUDE_PLUGIN_ROOT}/docs/hosted.md`: refuse, and point the user to that URL or the `p2kit-desk` MCP tools.
+
 The roadmap lives in the work packages: `horizon` and `rank` in their frontmatter
 (docs/pm-schema.md → *Roadmap*). The two documents are generated from them and read by nothing but
 the desk's Documents list. This skill writes only those two keys and the two documents, after the

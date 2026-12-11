@@ -98,6 +98,22 @@ approvals:                      # Board decisions, written only after the human 
     note: mandate accepted, brief approved
 ```
 
+### Hosted on the web desk
+
+```yaml
+hosted: {desk: https://desk.example.com/p/PORTAL, code: PORTAL, since: 2026-12-10}
+```
+
+A project moved onto the hosted desk (p2kit-web's cutover) keeps only `project.yaml` in the
+checkout, with this marker appended: `desk` the project's URL on the web desk (required: without
+it the marker is ignored), `code` its code there, `since` the cutover date. Pulling the project back
+removes the marker.
+
+On a hosted project the desk reads `project.yaml` and nothing else of `.pm/`, nor the forge: the
+pane and the browser page show a card with the name and a link to the desk. Every skill that writes
+`.pm/` refuses and points to the desk or its `p2kit-desk` MCP tools (`docs/hosted.md`). The plugin
+never reads the desk's data.
+
 ### Continuous stage
 
 A project with no fixed end (ongoing delivery) runs one stage with `continuous: true` and no

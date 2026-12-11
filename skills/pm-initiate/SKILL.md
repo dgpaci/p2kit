@@ -5,6 +5,8 @@ description: Initiate a p2kit project — draft the Project Initiation Documenta
 
 # Initiating a project
 
+**Hosted project:** if `.pm/project.yaml` carries `hosted:` with a `desk` URL, stop before writing anything and follow `${CLAUDE_PLUGIN_ROOT}/docs/hosted.md`: refuse, and point the user to that URL or the `p2kit-desk` MCP tools.
+
 Build on the approved brief and prepare what the Board needs to *authorize the project*: the
 Project Initiation Documentation (`.pm/pid.md`) and the plan of the first delivery stage
 (`.pm/stages/2/plan.md`). You prepare; the Board decides. Schema: `docs/pm-schema.md` at the

@@ -5,6 +5,8 @@ description: Add or close an internal note (follow-up, blocker, remark) on a com
 
 # Notes on the commits of a work package's branch
 
+**Hosted project:** if `.pm/project.yaml` carries `hosted:` with a `desk` URL, stop before writing anything and follow `${CLAUDE_PLUGIN_ROOT}/docs/hosted.md`: refuse, and point the user to that URL or the `p2kit-desk` MCP tools.
+
 Internal notes stay in the project's `.pm/`, never on the forge. This skill writes only
 `.pm/registers/commit-notes.yaml`; it posts nothing to GitHub or Forgejo and commits nothing.
 

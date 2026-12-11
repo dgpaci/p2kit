@@ -5,6 +5,8 @@ description: Group forge issues and pull requests into a work package — a forg
 
 # Package issues and pull requests into a work package
 
+**Hosted project:** if `.pm/project.yaml` carries `hosted:` with a `desk` URL, stop before writing anything and follow `${CLAUDE_PLUGIN_ROOT}/docs/hosted.md`: refuse, and point the user to that URL or the `p2kit-desk` MCP tools.
+
 On the forge a work package is a milestone: the work package whose frontmatter `milestone:` is
 the milestone's title is the one the desk shows next to it (docs/pm-schema.md → *Activity*).
 This skill writes to the forge only after the user's OK — a milestone, and the milestone of the

@@ -5,6 +5,8 @@ description: Review the objectives of a p2kit project's Project Brief against th
 
 # Objectives review
 
+**Hosted project:** if `.pm/project.yaml` carries `hosted:` with a `desk` URL, stop before writing anything and follow `${CLAUDE_PLUGIN_ROOT}/docs/hosted.md`: refuse, and point the user to that URL or the `p2kit-desk` MCP tools.
+
 A review checks the brief's objectives one by one against their *done when* and ends in a
 document the Board decides on (docs/pm-schema.md → *Brief objectives*, *Objectives reviews*). The
 proposed verdict is Claude's; the decision is the Board's, and only the user states it. This skill

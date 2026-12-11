@@ -5,6 +5,8 @@ description: Write the presentation of a p2kit work package for its users and th
 
 # Present a work package to its users and the Board
 
+**Hosted project:** if `.pm/project.yaml` carries `hosted:` with a `desk` URL, stop before writing anything and follow `${CLAUDE_PLUGIN_ROOT}/docs/hosted.md`: refuse, and point the user to that URL or the `p2kit-desk` MCP tools.
+
 The presentation tells people who did not follow the work what it brings them. It is written for
 the users and the Board, not for developers: no commit, branch, sha or table names, no phase
 numbers. This skill reads the forge (GET only), never writes to it, writes only its own file after

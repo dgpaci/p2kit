@@ -345,6 +345,16 @@ export const register: Register = on => {
       const updated = getUpdatedText(state.refreshedAt, await $.clock.now())
       // A rounded dim card on Desktop; the terminal and mobile draw the same lines without a border. Red stays in the signals' text.
       const card = isDesktop ? { borderStyle: 'round' as const, borderDimColor: true } : {}
+      // A project hosted on the web desk: its name and a link to the desk, nothing else of .pm/.
+      const getHostedCard = (project: Project) => (
+        <Box key={project.path} flexDirection="column" {...card}>
+          <Text size="heading" weight="semibold" bold={!isDesktop} wrap="truncate-end">{project.name || project.path}</Text>
+          <Text size="footnote" dimColor wrap="truncate-end">{`hosted on the web desk${project.hosted?.since ? ` since ${project.hosted.since}` : ''} — .pm/ lives there`}</Text>
+          <Button key={`desk:${project.path}`} plain onPress={() => void openFile($, project.hosted?.desk ?? '')}>
+            <Text size="footnote" color="blue" wrap="truncate-end">{project.hosted?.desk ?? ''}</Text>
+          </Button>
+        </Box>
+      )
       const getStageText = ({ stage }: Project) =>
         stage.isContinuous ? 'continuous' : stage.current === null ? 'no stage' : `Stage ${stage.current}${stage.name ? ` · ${stage.name}` : ''}`
       const getStageBar = (project: Project) => {
@@ -395,6 +405,7 @@ export const register: Register = on => {
           )}
           <Box flexDirection="column" gap={isDesktop ? 0 : 1}>
             {all.map(project => {
+              if (project.hosted) return getHostedCard(project)
               const signals = getSignals(project)
               const facts = getCardFacts(project)
               const isOpen = openCard === project.path
