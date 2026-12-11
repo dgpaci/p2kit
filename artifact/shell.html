@@ -48,7 +48,12 @@ iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff
 {
   const $ = id => document.getElementById(id)
   const status = (text, isError) => { $('status').textContent = text; $('status').classList.toggle('err', !!isError) }
-  const action = (label, onclick) => { const b = $('action'); b.hidden = false; b.textContent = label; b.onclick = onclick }
+  // Before the board is drawn the button sits in the intro; afterwards the intro is gone and the header's button takes it.
+  const action = (label, onclick) => {
+    const b = $('action') ?? $('refresh')
+    b.hidden = false; b.textContent = label
+    b.onclick = () => { if (b.id === 'refresh') { b.textContent = 'Refresh'; b.onclick = () => load(true) } onclick() }
+  }
 
   const drawIcon = () => {
     const c = document.createElement('canvas'); c.width = c.height = 256
@@ -93,13 +98,26 @@ iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff
       $('errbtn').hidden = !errors.length; $('errbtn').textContent = `${errors.length} warnings`
       $('refresh').hidden = false
     } catch (error) {
-      status(`Cannot read the desk: ${error.message}`, true)
-      if (String(error.message).startsWith('EPERM')) action('Allow access to files', () => load(true))
+      const code = String(error.message).split(':')[0]
+      // Access is asked on the first file call of a new version of the app; the app cannot ask while its window is hidden
+      // (ENOTSUP), as on a reload or right after the install, so it asks again once the window is shown.
+      if (code === 'ENOTSUP' || code === 'EPERM') {
+        status(code === 'EPERM' ? 'File access is not allowed' : 'Needs access to files and commands', code === 'EPERM')
+        if (code === 'ENOTSUP') whenShown(() => load(forced), true)
+        action(code === 'EPERM' ? 'Manage permissions' : 'Allow access and load', () => code === 'EPERM' ? desktop.permissions.manage().then(() => load(true)) : load(true))
+      } else status(`Cannot read the desk: ${error.message}`, true)
     } finally {
       loading = false; $('refresh').disabled = false
     }
   }
 
+  // Runs once the window is visible: at once if it already is.
+  // `later`: wait for the next show or focus even when the page reads visible, as after an ENOTSUP, so a retry never loops.
+  const whenShown = (run, later = false) => {
+    if (!later && !document.hidden) return void run()
+    const go = () => { if (document.hidden) return; removeEventListener('focus', go); document.removeEventListener('visibilitychange', go); run() }
+    addEventListener('focus', go); document.addEventListener('visibilitychange', go)
+  }
   $('refresh').onclick = () => load(true)
   $('errbtn').onclick = () => { const e = $('errors'); e.style.display = e.style.display === 'block' ? 'none' : 'block' }
 
@@ -121,15 +139,18 @@ iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff
       return offer(await desktop?.install.state())
     }
     desktop.app.dock.setIcon(drawIcon()).catch(() => {})
-    desktop.window.setOptions({ titleBarStyle: 'hiddenInset', dragHeight: 40, width: 1280, height: 860 }).catch(() => {})
+    // Options that differ from the window's rebuild it and reload the page: nothing more to do in this load then.
+    const placed = await desktop.window.setOptions({ titleBarStyle: 'hiddenInset', dragHeight: 40, width: 1280, height: 860 }).catch(() => null)
+    if (placed?.reloading) return
     const state = await desktop.permissions.state('full-access').catch(() => 'unavailable')
-    if (state === 'granted') return load(true)
+    // Granted reads without asking; a file call that still has to ask waits for the window to be shown.
+    if (state === 'granted') return whenShown(() => load(true))
     status(state === 'denied' ? 'File access was refused' : 'Needs access to files and commands')
     if (state === 'denied') return action('Manage permissions', () => desktop.permissions.manage())
     action('Allow access and load', () => load(true))
   }
   start().catch(error => status(error.message, true))
-  setInterval(() => { if (desk && document.querySelector('iframe')) load(false) }, 2 * 60 * 1000)
+  setInterval(() => { if (desk && document.querySelector('iframe') && !document.hidden) load(false) }, 2 * 60 * 1000)
 }
 </script>
 </body>
