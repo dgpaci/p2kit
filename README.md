@@ -82,7 +82,9 @@ badge. The Team tab shows the roles on top, then each person with the
   projects and their forge from your Mac with the mod's own code, and writes `.pm/` on the desk's actions: placing, status,
   link, notes, log, problems, risks. It needs no Python helper. It does not write the forge yet, and has no clock and no
   conversations with Claude: for those use the browser desk (🌐). Each user publishes their own copy with `/pm-app`, then
-  installs it from the Claude desktop app.
+  installs it from the Claude desktop app. When the **timesheet** and **forge-desk** plugins are there, the app mounts their
+  desktop apps in tabs beside the desk, read from the plugin folders on disk. All three share one menu bar item, so the
+  separate Timesheet and Forge desk apps can be uninstalled.
 - **Work themes.** The work packages of a stage run in parallel; one linked with `/pm-link` to an
   issue, a milestone, a branch or issues and pull requests named one by one (`items:`) shows the phases of the phased-workflow plan found on its branch,
   each with what it adds, read with local git — or, with no plan, a bar of its milestone's closed
