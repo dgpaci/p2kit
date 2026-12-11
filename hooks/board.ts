@@ -1217,12 +1217,18 @@ function noteLine(n) {
 }
 const shaNote = n => el('div', {}, el('span', { className: 'mono', textContent: n.sha.slice(0, 7) + ' ' }), noteLine(n))
 
+// A project hosted on the web desk: its name and a link to the desk; nothing else of .pm/ is read.
+const hostedCard = p => el('div', { className: 'project' },
+  el('div', { className: 'project-head' }, el('strong', { textContent: p.name }), ' ', el('span', { className: 'dim', textContent: p.code }),
+    el('div', { className: 'facts' }, el('span', { className: 'dim', textContent: 'hosted on the web desk' + (p.hosted.since ? ' since ' + p.hosted.since : '') + ' — ' }),
+      el('a', { href: p.hosted.desk, target: '_blank', rel: 'noopener', textContent: p.hosted.desk }))))
+
 function overview() {
   return [
     el('div', { className: 'desk-head' }, el('h1', { textContent: 'Project desk' }), el('div', { className: 'head-side' }, tokenButton(), clockBar())),
     el('p', { className: 'dim', textContent: data.projects.length + ' projects · updated ' + new Date(data.refreshedAt).toLocaleString() }),
     ...data.errors.map(e => el('p', { className: 'err', textContent: e })),
-    ...data.projects.map(p => el('div', { className: 'project' },
+    ...data.projects.map(p => p.hosted ? hostedCard(p) : el('div', { className: 'project' },
       el('div', { className: 'project-head', onclick: () => go(p.path) },
         dot(p.light),
         el('div', {}, el('strong', { textContent: p.name }), ' ', el('span', { className: 'dim', textContent: p.code }),
@@ -1981,7 +1987,7 @@ function form(p, sub) {
 }
 
 function draw() {
-  const p = data.projects.filter(x => route === x.path || route.startsWith(x.path + '/')).sort((a, b) => b.path.length - a.path.length)[0]
+  const p = data.projects.filter(x => !x.hosted).filter(x => route === x.path || route.startsWith(x.path + '/')).sort((a, b) => b.path.length - a.path.length)[0]
   current = p || null
   const app = document.getElementById('app')
   app.replaceChildren(...(p ? form(p, route.slice(p.path.length + 1)) : overview()))

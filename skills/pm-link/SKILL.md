@@ -5,6 +5,8 @@ description: Link a work package of the current stage to a forge issue, a milest
 
 # Link a work package to an issue, a milestone or a branch
 
+**Hosted project:** if `.pm/project.yaml` carries `hosted:` with a `desk` URL, stop before writing anything and follow `${CLAUDE_PLUGIN_ROOT}/docs/hosted.md`: refuse, and point the user to that URL or the `p2kit-desk` MCP tools.
+
 A work theme is a work package carrying link keys in its frontmatter: `issue`, `milestone`,
 `branch`, `base`, `items` (docs/pm-schema.md → *Work themes*, *Cross-repo projects*). This skill writes only
 `.pm/work-packages/`; it never writes to GitHub or Forgejo and commits nothing.

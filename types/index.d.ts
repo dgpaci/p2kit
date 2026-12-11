@@ -185,6 +185,8 @@ export type Project = {
   path: string
   // The git ref .pm/ was read from when the working tree has none: the desk shows it read-only; '' = the working tree.
   pmRef: string
+  // The web desk the project lives on (`hosted:` in project.yaml); null = .pm/ is in the repo. A hosted project reads nothing else of .pm/.
+  hosted?: { desk: string; code: string; since: string } | null
   name: string
   code: string
   profile: string

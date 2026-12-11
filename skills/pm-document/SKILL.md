@@ -5,6 +5,8 @@ description: Draft a document of a p2kit project — a management report no othe
 
 # New document
 
+**Hosted project:** if `.pm/project.yaml` carries `hosted:` with a `desk` URL, stop before writing anything and follow `${CLAUDE_PLUGIN_ROOT}/docs/hosted.md`: refuse, and point the user to that URL or the `p2kit-desk` MCP tools.
+
 The skill drafts one document, of the type the user names, from the project's data and the
 user's notes. A document another skill writes is left to it. This skill writes only the new file,
 after the user's OK; it never records a Board decision, never writes to the forge and commits

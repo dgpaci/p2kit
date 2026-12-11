@@ -5,6 +5,8 @@ description: Write the report of a problem of a p2kit project for the Project Bo
 
 # Problem report
 
+**Hosted project:** if `.pm/project.yaml` carries `hosted:` with a `desk` URL, stop before writing anything and follow `${CLAUDE_PLUGIN_ROOT}/docs/hosted.md`: refuse, and point the user to that URL or the `p2kit-desk` MCP tools.
+
 The report is the Issue Report of the method, renamed: in p2kit an *issue* is a forge issue
 (`/pm-issue`), and the Issue Register is the desk's **Problems** register
 (docs/pm-schema.md → *`registers/issues.yaml`*). It puts one entry before the Board — what

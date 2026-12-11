@@ -5,6 +5,8 @@ description: Draft the Highlight Report of a p2kit project for the Project Board
 
 # Highlight Report
 
+**Hosted project:** if `.pm/project.yaml` carries `hosted:` with a `desk` URL, stop before writing anything and follow `${CLAUDE_PLUGIN_ROOT}/docs/hosted.md`: refuse, and point the user to that URL or the `p2kit-desk` MCP tools.
+
 The report reads the desk's snapshot, like `/pm-digest`, and drafts the report for the Project
 Manager to send to the Board. This skill never calls `gh` or `fj`, never writes to the forge,
 writes only after the user's OK, and commits nothing.

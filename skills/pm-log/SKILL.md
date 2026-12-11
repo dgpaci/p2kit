@@ -5,6 +5,8 @@ description: Update the Daily Log of a p2kit project — the day's forge events 
 
 # Daily Log
 
+**Hosted project:** if `.pm/project.yaml` carries `hosted:` with a `desk` URL, stop before writing anything and follow `${CLAUDE_PLUGIN_ROOT}/docs/hosted.md`: refuse, and point the user to that URL or the `p2kit-desk` MCP tools.
+
 The Daily Log is the project manager's diary: what happened in a day, what was decided, who does
 what by when, the problems not yet formal (docs/pm-schema.md → *`registers/daily-log.yaml`*). The
 forge part is read from the desk's snapshot, never from `gh` or `fj`; the rest comes from the

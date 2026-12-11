@@ -5,6 +5,8 @@ description: Archive a completed work package of a p2kit project — set its sta
 
 # Archive a completed work package
 
+**Hosted project:** if `.pm/project.yaml` carries `hosted:` with a `desk` URL, stop before writing anything and follow `${CLAUDE_PLUGIN_ROOT}/docs/hosted.md`: refuse, and point the user to that URL or the `p2kit-desk` MCP tools.
+
 `archived` follows `completed`: the work is delivered and the Board has seen it
 (docs/pm-schema.md → *Work packages*). A completed work package stays among the desk's work themes
 until it is archived; an archived one is listed only in the Work packages tab and still counts as

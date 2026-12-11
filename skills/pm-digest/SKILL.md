@@ -5,6 +5,8 @@ description: Write the weekly digest of a p2kit project for the alignment meetin
 
 # Weekly digest
 
+**Hosted project:** if `.pm/project.yaml` carries `hosted:` with a `desk` URL, stop before writing anything and follow `${CLAUDE_PLUGIN_ROOT}/docs/hosted.md`: refuse, and point the user to that URL or the `p2kit-desk` MCP tools.
+
 The digest reads the desk's snapshot, so stalled, waiting, in review and blockers mean exactly
 what the desk shows (docs/pm-schema.md → *The desk snapshot*). This skill never calls `gh` or
 `fj`, never writes to the forge, writes only its own file under `.pm/digests/` and commits

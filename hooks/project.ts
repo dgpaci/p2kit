@@ -312,6 +312,12 @@ function getCurrentIteration(iterations: Iteration[], workPackages: WorkPackage[
   }
 }
 
+/** The web desk of a hosted project, from the `hosted:` map of project.yaml; null when it has no `desk`. */
+export function getHosted(raw: unknown): Project['hosted'] {
+  if (!isDoc(raw) || !text(raw.desk)) return null
+  return { desk: text(raw.desk), code: text(raw.code), since: text(raw.since) }
+}
+
 /** The desk's view of a project from the text of its files; `today` is an ISO date. */
 export function buildProject(files: ProjectFiles, today: string): Project {
   const errors: string[] = []
@@ -441,6 +447,7 @@ export function buildProject(files: ProjectFiles, today: string): Project {
   return {
     path: files.path,
     pmRef: files.pmRef ?? '',
+    hosted: getHosted(data.hosted),
     name: text(data.name) || basename(files.path),
     code: text(data.code),
     profile: text(data.profile) || 'light',
@@ -663,10 +670,23 @@ async function readSharedDocs($: EngineInterface, path: string, project: string 
   return { sharedDocs, docErrors }
 }
 
+/** Whether the text of a project.yaml carries the `hosted:` marker; an unreadable file is not hosted. */
+function isHostedText(raw: string): boolean {
+  try {
+    const parsed = parseYaml(raw)
+    return isDoc(parsed) && getHosted(parsed.hosted) !== null
+  } catch {
+    return false
+  }
+}
+
 /** Reads the .pm/ folder of the project at `path`, from a git ref when the working tree has none (getPmSource). */
 export async function readProjectFiles($: EngineInterface, path: string, pmBranch = ''): Promise<ProjectFiles> {
   const pm = `${path}/.pm`
   const source = await getPmSource($, path, pmBranch)
+  const project = await readIfExists($, source, `${pm}/project.yaml`)
+  // A project hosted on the web desk keeps only project.yaml here: nothing else of .pm/ is read.
+  if (project !== undefined && isHostedText(project)) return { path, ...(source ? { pmRef: source.ref } : {}), project, products: [], workPackages: [] }
   const products = await listMarkdown($, source, pm)
   if (await sourceExists($, source, `${pm}/stages`)) {
     const stages = (await sourceList($, source, `${pm}/stages`)).filter(entry => entry.kind === 'dir')
@@ -678,7 +698,6 @@ export async function readProjectFiles($: EngineInterface, path: string, pmBranc
   products.push(...(await listMarkdown($, source, `${pm}/reviews`)))
   products.push(...(await listMarkdown($, source, `${pm}/presentations`)))
   const workPackages = await listMarkdown($, source, `${pm}/work-packages`)
-  const project = await readIfExists($, source, `${pm}/project.yaml`)
 
   return {
     path,
@@ -1069,6 +1088,7 @@ export async function loadProjects($: EngineInterface, forced: Forced = false): 
     entries.map(async ({ path, pmBranch }) => {
       try {
         const built = buildProject(await readProjectFiles($, path, pmBranch), today)
+        if (built.hosted) return built
         const targets = getTargets($, built, path)
         const isForced = forced === true || (typeof forced === 'object' && forced.paths.includes(path))
         const project = await addForgeState($, built, isForced, targets)

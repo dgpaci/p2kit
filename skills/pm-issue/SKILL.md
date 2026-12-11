@@ -5,6 +5,8 @@ description: Draft the forge issue of a work package with the readiness headings
 
 # Open the forge issue of a work package
 
+**Hosted project:** if `.pm/project.yaml` carries `hosted:` with a `desk` URL, stop before writing anything and follow `${CLAUDE_PLUGIN_ROOT}/docs/hosted.md`: refuse, and point the user to that URL or the `p2kit-desk` MCP tools.
+
 The issue carries the headings the desk's readiness check looks for, so an issue opened here is
 never `notready` (docs/pm-schema.md → *Readiness*). This skill writes to the forge only after the
 user's OK, writes only the `issue` key of one work package, and commits nothing.

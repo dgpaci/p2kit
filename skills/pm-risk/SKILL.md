@@ -5,6 +5,8 @@ description: Keep the Risk Register of a p2kit project — add a risk, record ho
 
 # Risk Register
 
+**Hosted project:** if `.pm/project.yaml` carries `hosted:` with a `desk` URL, stop before writing anything and follow `${CLAUDE_PLUGIN_ROOT}/docs/hosted.md`: refuse, and point the user to that URL or the `p2kit-desk` MCP tools.
+
 A risk carries a response type (`response`: reduce, accept, …) and how it is actually handled
 (`response_actions`); Claude assesses those actions and records a verdict, `adequate` or
 `not-adequate`, with one line of reasoning (docs/pm-schema.md → *`registers/risks.yaml`*). The desk
