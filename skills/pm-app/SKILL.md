@@ -40,6 +40,9 @@ directory. It carries no project data: it reads the user's Mac each time it runs
    - an update reaches an installed app the next time it opens, and it asks for access again once;
    - from then on, 🖥 in the project desk pane opens it;
    - what the app does not do yet: it writes only `.pm/`, not the forge, and has no clock and no
-     conversations with Claude. Those stay on the browser desk (🌐).
+     conversations with Claude. Those stay on the browser desk (🌐);
+   - when the timesheet and forge-desk plugins are loaded, the app shows their apps in tabs, under
+     one menu bar item, so their separate apps can be uninstalled. It reads their pages from the
+     plugin folders each time it opens: those plugins need no publishing for it.
 
 The artifact starts private to the user. Do not share it, and never add project data to the page.

@@ -5,6 +5,7 @@ import { loadProjects } from '../hooks/project'
 import { renderBoard } from '../hooks/board'
 import { ActionError, runAction } from './actions'
 export { runAction } from './actions'
+export { findApps, getPluginRoots, limitExec, makeMountedDesktop, mergeBadge, mergeTray, withMount } from './hub'
 
 export type Backend = {
   home: string

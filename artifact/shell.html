@@ -4,37 +4,37 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>p2kit desk</title>
-<meta name="claude:search" content="A project desk for p2kit projects that runs as a desktop app: it reads each registered project's .pm folder from disk and its forge, and draws the same board as the p2kit plugin. Drag and drop, status and register entries write the .pm files; a top bar shows the load state and a refresh button.">
-<script type="application/json" id="claude-artifacts-manifest">{"permissions": ["full-access"]}</script>
+<meta name="claude:search" content="A project desk for p2kit projects that runs as a desktop app: it reads each registered project's .pm folder from disk and its forge, and draws the same board as the p2kit plugin, with the Timesheet and Forge desk apps in tabs beside it when those plugins are there, under one menu bar item. Drag and drop, status and register entries write the .pm files; a top bar shows the load state and a refresh button.">
+<script type="application/json" id="claude-artifacts-manifest">{"permissions": ["full-access", "menu-bar"]}</script>
 <style>
 /* VOICE  quiet tool chrome; the board is the page
    IDEA   a desk lamp over the existing p2kit board: one thin bar, then the board itself
    PICTURE the board in a full-height frame
    COLOUR and TYPE system font, ink on white, one brick accent for errors
-   LAYOUT 40px bar (drag strip in the app), board below */
+   LAYOUT 40px bar under the system title bar, board below */
 :root{color-scheme:light dark;--bg:light-dark(#fff,#161616);--ink:light-dark(#1b1b1b,#e8e8e8);--dim:light-dark(#6b6b6b,#9a9a9a);--line:light-dark(#e3e3e3,#2c2c2c);--err:#c8371e}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;display:flex;flex-direction:column;overflow:hidden}
-header{display:flex;align-items:center;gap:12px;padding:0 14px 0 84px;height:40px;border-bottom:1px solid var(--line);app-region:drag;flex:none}
+header{display:flex;align-items:center;gap:12px;padding:0 14px;height:40px;border-bottom:1px solid var(--line);flex:none}
 header b{font-weight:600}
+#tabs{display:flex;gap:4px}#tabs button{padding:4px 10px;border-color:transparent}#tabs button[aria-selected=true]{border-color:var(--line);background:light-dark(#f3f3f3,#232323)}
 #status{color:var(--dim);flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #status.err{color:var(--err)}
-button{app-region:no-drag;font:inherit;padding:5px 12px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--ink);cursor:pointer}
+button{font:inherit;padding:5px 12px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--ink);cursor:pointer}
 button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 button:disabled{opacity:.5;cursor:default}
 main{flex:1;position:relative}
-iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff}
+iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff}iframe[hidden]{display:none}
 #intro{max-width:560px;margin:12vh auto;padding:0 20px}
 #intro h1{font-size:28px;line-height:1.1;margin:0 0 12px}
 #intro p{color:var(--dim);margin:0 0 18px}
 #errors{position:absolute;right:14px;bottom:14px;max-width:min(520px,90%);max-height:40%;overflow:auto;background:var(--bg);border:1px solid var(--err);border-radius:8px;padding:10px 12px;font-size:12px;display:none}
-@media(max-width:600px){header{padding-left:14px}}
 </style>
 </head>
 <body>
-<header><b>p2kit desk</b><span id="status">Starting…</span><button id="errbtn" hidden></button><button id="refresh" hidden>Refresh</button></header>
+<header><b>p2kit desk</b><nav id="tabs" hidden></nav><span id="status">Starting…</span><button id="errbtn" hidden></button><button id="refresh" hidden>Refresh</button></header>
 <main>
   <div id="intro">
     <h1>The p2kit project desk, as a desktop app</h1>
@@ -48,7 +48,12 @@ iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff
 {
   const $ = id => document.getElementById(id)
   const status = (text, isError) => { $('status').textContent = text; $('status').classList.toggle('err', !!isError) }
-  const action = (label, onclick) => { const b = $('action'); b.hidden = false; b.textContent = label; b.onclick = onclick }
+  // Before the board is drawn the button sits in the intro; afterwards the intro is gone and the header's button takes it.
+  const action = (label, onclick) => {
+    const b = $('action') ?? $('refresh')
+    b.hidden = false; b.textContent = label
+    b.onclick = () => { if (b.id === 'refresh') { b.textContent = 'Refresh'; b.onclick = () => load(true) } onclick() }
+  }
 
   const drawIcon = () => {
     const c = document.createElement('canvas'); c.width = c.height = 256
@@ -59,13 +64,15 @@ iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff
     return c.toDataURL('image/png')
   }
 
-  let desktop = null, desk = null, loading = false
+  let desktop = null, desk = null, loading = false, exec = null
+  // One queue for every command the app runs, the desk's and the mounted apps': they share the artifact's 32 slots.
+  const sharedExec = () => exec ??= P2kit.limitExec((...args) => desktop.childProcess.exec(...args))
   const backend = () => ({
     home: '',
     readFile: path => desktop.fs.readFile(path, 'utf8'),
     readdir: path => desktop.fs.readdir(path),
     exists: path => desktop.fs.exists(path),
-    exec: (command, { input, timeout } = {}) => desktop.childProcess.exec(command, { input, timeout: timeout ?? 30000 }),
+    exec: (command, { input, timeout } = {}) => sharedExec()(command, { input, timeout: timeout ?? 30000 }),
     writeFile: (path, text) => desktop.fs.writeFile(path, text, 'utf8'),
     mkdir: path => desktop.fs.mkdir(path, { recursive: true }),
     rename: (from, to) => desktop.fs.rename(from, to),
@@ -83,21 +90,87 @@ iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff
       await desk.refresh(forced)
       const { html, count, errors } = desk.state
       // The frame is drawn once: afterwards the board redraws itself in place from '/', keeping its route and filters.
-      if (!document.querySelector('iframe')) {
+      if (!$('frame-desk')) {
         const frame = document.createElement('iframe')
-        frame.srcdoc = html
+        frame.id = 'frame-desk'; frame.srcdoc = html
         $('intro').remove(); document.querySelector('main').prepend(frame)
+        mountApps().catch(error => console.log('p2kit hub:', error))
       }
       status(`${count} projects · read in ${((Date.now() - started) / 1000).toFixed(1)} s at ${new Date().toLocaleTimeString()} · writes .pm/ only, nothing committed`)
       $('errors').textContent = errors.join('\n'); $('errors').style.whiteSpace = 'pre-wrap'
       $('errbtn').hidden = !errors.length; $('errbtn').textContent = `${errors.length} warnings`
       $('refresh').hidden = false
     } catch (error) {
-      status(`Cannot read the desk: ${error.message}`, true)
-      if (String(error.message).startsWith('EPERM')) action('Allow access to files', () => load(true))
+      const code = String(error.message).split(':')[0]
+      // Access is asked on the first file call of a new version of the app; the app cannot ask while its window is hidden
+      // (ENOTSUP), as on a reload or right after the install, so it asks again once the window is shown.
+      if (code === 'ENOTSUP' || code === 'EPERM') {
+        status(code === 'EPERM' ? 'File access is not allowed' : 'Needs access to files and commands', code === 'EPERM')
+        if (code === 'ENOTSUP') whenShown(() => load(forced), true)
+        action(code === 'EPERM' ? 'Manage permissions' : 'Allow access and load', () => code === 'EPERM' ? desktop.permissions.manage().then(() => load(true)) : load(true))
+      } else status(`Cannot read the desk: ${error.message}`, true)
     } finally {
       loading = false; $('refresh').disabled = false
     }
+  }
+
+  // Runs once the window is visible: at once if it already is.
+  // `later`: wait for the next show or focus even when the page reads visible, as after an ENOTSUP, so a retry never loops.
+  const whenShown = (run, later = false) => {
+    if (!later && !document.hidden) return void run()
+    const go = () => { if (document.hidden) return; removeEventListener('focus', go); document.removeEventListener('visibilitychange', go); run() }
+    addEventListener('focus', go); document.addEventListener('visibilitychange', go)
+  }
+  // ---- the hub: the Timesheet and Forge desk apps in tabs, their menu bar items merged into one ----
+  const asks = {}, badges = {}, labels = { desk: 'Desk' }
+  let traySent = ''
+  const drawTrayIcon = () => {
+    const c = document.createElement('canvas'); c.width = c.height = 36
+    const g = c.getContext('2d'); g.fillStyle = '#000'
+    for (const [x, n] of [[4, 3], [14, 2], [24, 4]]) for (let i = 0; i < n; i++) { g.beginPath(); g.roundRect(x, 4 + i * 7, 8, 5, 1.5); g.fill() }
+    return c.toDataURL('image/png')
+  }
+  const select = name => {
+    for (const frame of document.querySelectorAll('main iframe')) frame.hidden = frame.id !== `frame-${name}`
+    for (const tab of $('tabs').children) tab.setAttribute('aria-selected', String(tab.dataset.name === name))
+    // The status and Refresh speak of the desk: on another app's tab they step aside.
+    $('status').style.visibility = $('refresh').style.visibility = $('errbtn').style.visibility = name === 'desk' ? '' : 'hidden'
+  }
+  const updateTray = async () => {
+    const merged = P2kit.mergeTray(Object.keys(asks).map(name => ({ label: labels[name], ask: asks[name] })), () => { select('desk'); desktop.window.show().catch(() => {}) }, drawTrayIcon())
+    const key = JSON.stringify(merged, (k, v) => typeof v === 'function' ? 'fn' : v)
+    if (key === traySent) return
+    traySent = key
+    if ((await desktop.permissions.state('menu-bar').catch(() => 'unavailable')) !== 'granted') return
+    desktop.tray.set(merged).catch(error => console.log('p2kit hub tray:', error.message))
+  }
+  window.p2kitHub = {
+    desktopFor: name => P2kit.makeMountedDesktop(desktop, name, {
+      select,
+      tray: (n, ask) => { asks[n] = ask; updateTray() },
+      badge: (n, text) => { badges[n] = text; desktop.app.dock.setBadge(P2kit.mergeBadge(Object.values(badges))).catch(() => {}) },
+    }, sharedExec()),
+  }
+  // Mounts each app found among the plugins, in a hidden frame of its own, running from the start so its menu bar part
+  // and badge stay current; a page that cannot be read is left out.
+  async function mountApps() {
+    const b = backend(); b.home = await desktop.os.homedir()
+    const apps = await P2kit.findApps(b)
+    if (!apps.length) return
+    const tab = (name, label) => { const b = Object.assign(document.createElement('button'), { type: 'button', textContent: label, onclick: () => select(name) }); b.dataset.name = name; return b }
+    $('tabs').append(tab('desk', 'Desk'))
+    for (const app of apps) {
+      let html
+      try { html = await desktop.fs.readFile(app.page, 'utf8') } catch (error) { console.log(`p2kit hub: ${app.page}: ${error.message}`); continue }
+      labels[app.name] = app.label
+      const frame = document.createElement('iframe')
+      frame.id = `frame-${app.name}`; frame.hidden = true; frame.title = app.label
+      frame.srcdoc = P2kit.withMount(html, app.name)
+      document.querySelector('main').append(frame)
+      $('tabs').append(tab(app.name, app.label))
+    }
+    $('tabs').hidden = $('tabs').children.length < 2
+    select('desk')
   }
 
   $('refresh').onclick = () => load(true)
@@ -121,15 +194,19 @@ iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff
       return offer(await desktop?.install.state())
     }
     desktop.app.dock.setIcon(drawIcon()).catch(() => {})
-    desktop.window.setOptions({ titleBarStyle: 'hiddenInset', dragHeight: 40, width: 1280, height: 860 }).catch(() => {})
+    // Options that differ from the window's rebuild it and reload the page: nothing more to do in this load then.
+    // The system title bar: with a hidden one, the drag strip over the header took the clicks on the tabs and buttons in it.
+    const placed = await desktop.window.setOptions({ width: 1280, height: 860 }).catch(() => null)
+    if (placed?.reloading) return
     const state = await desktop.permissions.state('full-access').catch(() => 'unavailable')
-    if (state === 'granted') return load(true)
+    // Granted reads without asking; a file call that still has to ask waits for the window to be shown.
+    if (state === 'granted') return whenShown(() => load(true))
     status(state === 'denied' ? 'File access was refused' : 'Needs access to files and commands')
     if (state === 'denied') return action('Manage permissions', () => desktop.permissions.manage())
     action('Allow access and load', () => load(true))
   }
   start().catch(error => status(error.message, true))
-  setInterval(() => { if (desk && document.querySelector('iframe')) load(false) }, 2 * 60 * 1000)
+  setInterval(() => { if (desk && $('frame-desk') && !document.hidden) load(false) }, 2 * 60 * 1000)
 }
 </script>
 </body>

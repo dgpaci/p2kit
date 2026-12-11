@@ -123,3 +123,14 @@ allowed.
   relative URL there resolves against the parent page, so the bridge script rewrites `history.replaceState` onto `about:srcdoc`.
   Without that rewrite every navigation click dies silently. The artifact's CSP blocks fetch to other hosts, so Forgejo is read
   with `curl`, its token passed on stdin.
+  The app keeps the system title bar: with `titleBarStyle: 'hiddenInset'` plus `dragHeight`, the drag strip over the header took
+  the clicks on its tabs and buttons in the installed app, whatever `app-region: no-drag` said. A browser test does not show this.
+- The desktop app is also the hub of the desk plugins (`artifact/hub.ts`): it finds timesheet and forge-desk in the plugin
+  folders, from `CLAUDE_CODE_PLUGIN_DIRS` of `~/.claude/settings.json`, then `~/.claude/plugins/installed_plugins.json`.
+  Only the plugins in `MOUNTABLE` are mounted, because a mounted page runs with the hub's full access. Each page is read
+  from disk into a srcdoc frame, with `window.claude` answering a filtered `desktop`: files, commands and permissions pass
+  through, the window, Dock icon and application menu are swallowed, and `window.show` selects its tab. Its tray and
+  badge are merged by `mergeTray`/`mergeBadge` into the hub's single menu bar item. The mounted pages are not changed, so
+  any `desktop` member they start to use must be added to `makeMountedDesktop`, or it breaks inside the hub.
+  The desk and the mounted pages share the artifact's 32 process slots: every `exec` goes through one `limitExec` queue
+  (16 at once). Without it, the desk's parallel forge reads plus forge-desk's fail with `EAGAIN`.
