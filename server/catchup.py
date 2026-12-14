@@ -82,12 +82,12 @@ def window(entries, written, today):
     return [(start + timedelta(days=n)).isoformat() for n in range((today - start).days)]
 
 
-def pending_days(logs, root, entries, project, login, today):
+def pending_days(logs, root, entries, project, login, today, remotes=None):
     """The days not logged of the project, newest first: [{date, minutes, events}]. `minutes` is the day's time on the project
     when the login's timesheet has no line of that day (0 otherwise, or with no login); `events` the forge events missing from
-    the Daily Log. `logs` is the home of the time log."""
+    the Daily Log. `logs` is the home of the time log; `remotes` the project's (desk_server.time_remotes), its origin when None."""
     written = timesheet_days(root, login) if login else set()
-    remote = timelog.project_remote(root)
+    remote = timelog.project_remote(root) if remotes is None else remotes
     days = []
     for day in reversed(window(entries, written, today)):
         minutes = timelog.project_minutes(logs, day, root, remote) if login and day not in written else 0

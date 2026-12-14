@@ -44,7 +44,7 @@ def label(interval):
 
 
 def wp_links(root):
-    """Per work package id, its `issue:` (a number or None) and `milestone:` from the frontmatter."""
+    """Per work package id, its `issue:` (a number or None), `milestone:` and `items:` (references, `#n` for a bare number)."""
     folder = os.path.join(root, '.pm', 'work-packages')
     links = {}
     for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
@@ -52,15 +52,22 @@ def wp_links(root):
             continue
         text = ds.read_text(os.path.join(folder, name))
         try:
-            issue, milestone = ds.read_key(text, 'issue'), ds.read_key(text, 'milestone')
+            issue, milestone, items = ds.read_key(text, 'issue'), ds.read_key(text, 'milestone'), ds.read_key(text, 'items')
         except ds.ActionError:
             continue
-        links[name[:-3]] = {'issue': int(issue) if issue and issue.isdigit() else None, 'milestone': milestone or None}
+        links[name[:-3]] = {'issue': int(issue) if issue and issue.isdigit() else None, 'milestone': milestone or None,
+                            'items': ['#' + ref if ref.isdigit() else ref for ref in ds.parse_items(items)]}
     return links
 
 
-def wp_of(number, links, forge):
-    """The work package of an issue: the one linking it by `issue:`, else the one carrying its milestone (asked of the forge)."""
+def wp_of(ref, links, forge, first=''):
+    """The work package of an issue (`#n`, or `repo#n` on a cross-repo project): the one naming it in `items:`, else, on the
+    project's first repo (`first`, '' for the origin), the one linking it by `issue:`, else the one carrying its milestone
+    (asked of the forge)."""
+    repo, number = ref.split('#')[0], int(ref.split('#')[1])
+    found = next((wp for wp, link in links.items() if ref in link['items']), None)
+    if found or repo != first:
+        return found
     for wp, link in links.items():
         if link['issue'] == number:
             return wp
@@ -74,9 +81,17 @@ def wp_of(number, links, forge):
     return next((wp for wp, link in links.items() if title and link['milestone'] == title), None)
 
 
-def get_forge(root, home):
+def first_repo(root):
+    """The name of the first repo of `repos:`, where a cross-repo project's work packages and login are read; '' without it."""
+    repos = ds.project_repos(root)
+    return repos[0]['name'] if repos else ''
+
+
+def get_forge(root, home, repo=None, injected=None):
+    """The forge of the project's repo `repo` (its first repo by default, the origin without `repos:`); None when none answers.
+    `injected` is a forge, or {repo: forge} on a cross-repo project, as desk_server.forge_for takes it."""
     try:
-        return ds.Forge(root, home)
+        return ds.forge_for(root, home, first_repo(root) if repo is None else repo, injected)
     except ds.ActionError:
         return None
 
@@ -97,20 +112,20 @@ def get_login(forge, login):
 
 def draft(root, home, day, login=None, forge=None):
     """The timesheet lines of a day for the project at `root`, with what produced them."""
-    forge = forge if forge is not None else get_forge(root, home)
+    first = first_repo(root)
+    forge = get_forge(root, home, first, forge)
     login = get_login(forge, login)
     intervals, errors = timelog.read_day(home, day)
-    remote = timelog.project_remote(root)
+    remote, names = ds.time_remotes(root)
     seconds, overlaps = timelog.resolve_day(intervals, day)
     links = wp_links(root)
-    totals = timelog.project_totals(intervals, seconds, root, remote)
+    totals = timelog.project_totals(intervals, seconds, root, remote, names)
     lines = []
     for (ref, kind), spent in sorted(totals.items(), key=lambda item: (item[0][0] is None, item[0][0] or '', item[0][1])):
         minutes = timelog.line_minutes(spent)
         if not minutes:
             continue
-        number = int(ref.split('#')[1]) if ref else None
-        lines.append({'date': day, 'ref': ref, 'wp': wp_of(number, links, forge) if number else None, 'kind': kind, 'minutes': minutes})
+        lines.append({'date': day, 'ref': ref, 'wp': wp_of(ref, links, forge, first) if ref else None, 'kind': kind, 'minutes': minutes})
     mine = {index for index, one in enumerate(intervals) if timelog.belongs(one, root, remote)}
     shown = [{'from': o['from'], 'to': o['to'], 'kept': label(intervals[o['kept']]), 'dropped': [label(intervals[i]) for i in o['dropped']]}
              for o in overlaps if mine & {o['kept'], *o['dropped']}]
@@ -178,24 +193,34 @@ def write(root, home, day, digest, login=None, replace=False, forge=None):
 
 
 def push(root, home, day, login=None, forge=None):
-    """Adds the day's issue lines not yet sent to the issues' tracked times on Forgejo, and marks each one `sent: true`."""
-    forge = forge if forge is not None else get_forge(root, home)
-    if forge is None or forge.forge != 'forgejo':
+    """Adds the day's issue lines not yet sent to the issues' tracked times on Forgejo, and marks each one `sent: true`.
+
+    On a cross-repo project each line goes to its own repo (`forge-desk#22`); a line on a GitHub repo, or with no repo, stays
+    unsent. `forge` is a forge, or {repo: forge} on a cross-repo project."""
+    repos = ds.project_repos(root)
+    first = get_forge(root, home, None, forge)
+    if repos is None and (first is None or first.forge != 'forgejo') or repos is not None and all(
+            repo['remote'].split('/')[0].lower() == 'github.com' for repo in repos):
         raise TimesheetError('only Forgejo tracks time on issues: on GitHub the time stays in the timesheet')
-    path = timesheet_path(root, get_login(forge, login), day)
+    path = timesheet_path(root, get_login(first, login), day)
     if not os.path.exists(path):
         raise TimesheetError(f'no timesheet for {day}: write it first')
     lines = ds.read_text(path).splitlines(keepends=True)
     sent = []
     for index, line in enumerate(lines):
-        ref = re.search(r"\bref:\s*'?#(\d+)'?", line)
+        ref = re.search(r"\bref:\s*'?([\w./-]*)#(\d+)'?", line)
         minutes = re.search(r'\bminutes:\s*(\d+)', line)
         if line_date(line) != day or not ref or not minutes or re.search(r'\bsent:\s*true\b', line):
             continue
-        forge.call('POST', f'repos/{forge.repo}/issues/{ref.group(1)}/times', {'time': int(minutes.group(1)) * 60, 'created': f'{day}T12:00:00Z'})
+        if repos is not None and not ref.group(1):
+            continue
+        target = get_forge(root, home, ref.group(1), forge) if repos is not None else first
+        if target is None or target.forge != 'forgejo':
+            continue
+        target.call('POST', f'repos/{target.repo}/issues/{ref.group(2)}/times', {'time': int(minutes.group(1)) * 60, 'created': f'{day}T12:00:00Z'})
         lines[index] = re.sub(r'\s*\}\s*$', ', sent: true }\n', line)
         ds.write_text(path, ''.join(lines))
-        sent.append({'ref': '#' + ref.group(1), 'minutes': int(minutes.group(1))})
+        sent.append({'ref': ref.group(1) + '#' + ref.group(2), 'minutes': int(minutes.group(1))})
     return {'file': os.path.relpath(path, root), 'sent': sent}
 
 

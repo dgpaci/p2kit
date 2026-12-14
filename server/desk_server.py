@@ -1284,7 +1284,7 @@ def catch_up(home, logs=None, today=None, login=None):
         path = os.path.join(root, '.pm', 'registers', 'daily-log.yaml')
         entries = log_entries(read_text(path) if os.path.exists(path) else '')
         who = login(root)
-        days = catchup.pending_days(logs, root, entries, catchup.snapshot_project(snapshot, root), who, today)
+        days = catchup.pending_days(logs, root, entries, catchup.snapshot_project(snapshot, root), who, today, time_remotes(root)[0])
         if days:
             found[root] = {'login': who, 'days': days}
     return {'today': today.isoformat(), 'projects': found}
@@ -1777,9 +1777,16 @@ def run_transfer(home, request, logs=None):
 
 # ---------------------------------------------------------------- clock
 
+def time_remotes(root):
+    """The remotes whose time is the project's, and the repo name of each repo of `repos:`: ({remote}, {remote: name}). The
+    origin always counts; a cross-repo project adds its repos, whose issue refs the timesheet qualifies with the name."""
+    names = {timelog.normalize_remote('https://' + repo['remote']): repo['name'] for repo in project_repos(root) or []}
+    return {timelog.project_remote(root), *names} - {None}, names
+
+
 def project_remotes(home):
-    """Each registered project's normalized origin, None when it has none."""
-    return {root: timelog.project_remote(root) for root in registered_projects(home)}
+    """Each registered project's remotes (time_remotes), an empty set when it has none."""
+    return {root: time_remotes(root)[0] for root in registered_projects(home)}
 
 
 def clock_state(home, remotes=None, logs=None):
