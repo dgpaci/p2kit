@@ -22,13 +22,25 @@ test('repos: lists the repos of a cross-repo project, each named by its repo, ow
   expect(readRepos(undefined, errors)).toEqual([])
 })
 
+test('a repo of repos: listed without a label is read whole', () => {
+  // wf:contract: `label` of a `repos:` entry is optional: without it the repo is read whole (label ''), beside labelled repos.
+  const errors: string[] = []
+  const yaml = 'repos:\n  - { remote: github.com/dgpaci/forge-desk }\n  - { remote: github.com/genropy/genropy, label: privacy }\n'
+  expect(readRepos(reposOf(yaml), errors)).toEqual([
+    { remote: 'github.com/dgpaci/forge-desk', label: '', name: 'forge-desk' },
+    { remote: 'github.com/genropy/genropy', label: 'privacy', name: 'genropy' },
+  ])
+  expect(errors).toEqual([])
+  expect(toRepoTarget(readRepos(reposOf(yaml), errors)[0]!).label).toBe('')
+})
+
 test('a malformed repos: entry is reported and left out', () => {
   const errors: string[] = []
-  const yaml = 'repos:\n  - { remote: github.com/acme/a, label: x }\n  - { remote: github.com/acme/b }\n  - { remote: acme/c, label: x }\n'
+  const yaml = 'repos:\n  - { remote: github.com/acme/a, label: x }\n  - { label: x }\n  - { remote: acme/c, label: x }\n'
     + '  - { remote: GitHub.com/acme/a, label: y }\n  - github.com/acme/d\n'
   expect(readRepos(reposOf(yaml), errors).map(repo => repo.remote)).toEqual(['github.com/acme/a'])
   expect(errors).toEqual([
-    'repos: {"remote":"github.com/acme/b"}: expected { remote, label }',
+    'repos: {"label":"x"}: expected { remote, label }',
     'repos: acme/c: expected host/owner/repo',
     'repos: GitHub.com/acme/a listed twice',
     'repos: "github.com/acme/d": expected { remote, label }',

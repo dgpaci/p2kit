@@ -917,6 +917,10 @@ class CrossRepo(unittest.TestCase):
     def test_the_repos_are_named_as_the_desk_names_them_and_each_has_its_forge_without_git(self):
         self.assertEqual([(r['name'], r['label']) for r in ds.project_repos(self.p.root)], [('core', 'pm'), ('acme/app', 'pm'), ('other/app', 'pm')])
         self.assertIsNone(ds.project_repos(Project().root))
+        whole = Project()
+        whole.write('.pm/project.yaml', 'name: W\nrepos:\n  - { remote: github.com/acme/core }\n  - { remote: github.com/acme/lib, label: pm }\n')
+        self.assertEqual([(r['name'], r['label']) for r in ds.project_repos(whole.root)], [('core', ''), ('lib', 'pm')])
+        whole.temp.cleanup()
         with unittest.mock.patch.object(ds.subprocess, 'run', side_effect=AssertionError('git asked')):
             forge = ds.Forge(self.p.root, self.p.home, 'acme/app')
             self.assertEqual((forge.forge, forge.host, forge.repo), ('forgejo', 'hub.genro.com', 'acme/app'))

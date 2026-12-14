@@ -7,12 +7,13 @@ import type { Value } from './yaml'
 const LIST_ERROR = 'repos: expected a list of { remote, label }'
 const REMOTE = /^[\w.-]+\/[\w.-]+\/[\w.-]+$/
 
-// A forge to read for a project: the origin (`label` and `name` '') or one repo of `repos:`.
+// A forge to read for a project: the origin (`label` and `name` '') or one repo of `repos:` (`label` '' when it is read whole).
 export type RepoTarget = ForgeTarget & { label: string; name: string }
 
 /**
- * The repos of project.yaml `repos:`, each `{ remote: host/owner/repo, label }`; [] when the key is absent. A malformed entry is
- * an error and is left out. `name` is the repo's own name, or owner/repo when two repos share it.
+ * The repos of project.yaml `repos:`, each `{ remote: host/owner/repo, label }`; [] when the key is absent. `label` is optional: a
+ * repo listed without it is read whole (label ''). A malformed entry is an error and is left out. `name` is the repo's own name, or
+ * owner/repo when two repos share it.
  */
 export function readRepos(value: Value | undefined, errors: string[]): ProjectRepo[] {
   if (value === undefined || value === null) return []
@@ -24,7 +25,7 @@ export function readRepos(value: Value | undefined, errors: string[]): ProjectRe
   for (const entry of value) {
     const remote = isDoc(entry) && typeof entry.remote === 'string' ? entry.remote.trim().replace(/\/+$/, '') : ''
     const label = isDoc(entry) && (typeof entry.label === 'string' || typeof entry.label === 'number') ? String(entry.label).trim() : ''
-    if (!remote || !label) errors.push(`repos: ${JSON.stringify(entry)}: expected { remote, label }`)
+    if (!remote) errors.push(`repos: ${JSON.stringify(entry)}: expected { remote, label }`)
     else if (!REMOTE.test(remote)) errors.push(`repos: ${remote}: expected host/owner/repo`)
     else if (repos.some(one => one.remote.toLowerCase() === remote.toLowerCase())) errors.push(`repos: ${remote} listed twice`)
     else repos.push({ remote, label })

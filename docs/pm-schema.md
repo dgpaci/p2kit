@@ -86,6 +86,7 @@ readiness:                      # optional: headings an open forge issue must ca
 repos:                          # optional: the repos a cross-repo project reads instead of its origin (### Cross-repo projects)
   - { remote: github.com/genropy/genropy, label: privacy }
   - { remote: hub.genro.com/anaci/anaci, label: privacy }
+  - { remote: github.com/dgpaci/forge-desk }  # no label: the repo is read whole
 documents:                      # optional: folders, relative to the repo, listed under Documents; /pm-document saves free documents here
   - anaci_app/report            #   .html, .md and .pdf files, subfolders up to 3 levels, titled by <title> / title / # heading
 reporting:
@@ -202,13 +203,15 @@ or by a name no person of the roles has, close the Team tab under *No team membe
 ### Cross-repo projects
 
 A project whose `.pm/` lives in one repo while its work is in others lists them under `repos:`, each
-`{ remote: host/owner/repo, label }`. The remote is written as in the time log (`github.com/genropy/genropy`), and its
+`{ remote: host/owner/repo, label }`, the label optional. The remote is written as in the time log (`github.com/genropy/genropy`), and its
 forge is chosen as for an origin: GitHub for `github.com`, Forgejo for any other host. With `repos:` the desk never reads
 the origin. In each repo it reads only the project's items: the open issues carrying the label (`issues?…&labels=<label>`
 on both forges) and the open pull requests that carry it or close one of those issues (the whole open list is read and
 filtered locally, since GitHub's pull list has no label filter). It also reads the open milestones holding one of those
-items or named by a work package. The closed issues and pull requests of the flow are filtered the same way. Without
-`repos:` the desk reads the origin, as described above.
+items or named by a work package. The closed issues and pull requests of the flow are filtered the same way. A repo listed
+without `label` belongs to the project whole (a project coordinating its own repos, issue #134): all its open issues, pull
+requests and milestones are read, and its closed ones in the flow, as on an origin; labelled and unlabelled repos can be
+mixed. Without `repos:` the desk reads the origin, as described above.
 
 Each item carries `repo`, the repo's name (`owner/repo` when two repos share it), and the desk names it `genropy#498`,
 `PR genropy#12`. A `#n` in a pull request's body names an issue of its own repo. Team, WIP, Activity, Board and Metrics

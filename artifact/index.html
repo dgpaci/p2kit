@@ -623,7 +623,7 @@ var P2kit = (() => {
     for (const entry of value) {
       const remote = isDoc(entry) && typeof entry.remote === "string" ? entry.remote.trim().replace(/\/+$/, "") : "";
       const label = isDoc(entry) && (typeof entry.label === "string" || typeof entry.label === "number") ? String(entry.label).trim() : "";
-      if (!remote || !label) errors.push(`repos: ${JSON.stringify(entry)}: expected { remote, label }`);
+      if (!remote) errors.push(`repos: ${JSON.stringify(entry)}: expected { remote, label }`);
       else if (!REMOTE.test(remote)) errors.push(`repos: ${remote}: expected host/owner/repo`);
       else if (repos.some((one) => one.remote.toLowerCase() === remote.toLowerCase())) errors.push(`repos: ${remote} listed twice`);
       else repos.push({ remote, label });
