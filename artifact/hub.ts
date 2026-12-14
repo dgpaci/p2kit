@@ -146,10 +146,19 @@ export function makeMountedDesktop(desktop: any, name: string, hub: HubCalls, ex
   }
 }
 
-/** A mounted page with what it needs injected first: `claude.use('desktop')` answering the filtered API, and the srcdoc
- *  fix for history.replaceState (see engine.ts BRIDGE). */
+/**
+ * The app opens in the browser only the links clicked in its own page, not in the srcdoc frames of the desk and the mounted
+ * pages: a click there on a link to the web, or to a new tab, goes to the hub's `openLink`, which says whether it took it.
+ * Caught on the way down, since the board's links stop the click from rising; a link openLink leaves keeps its own handler.
+ */
+export const LINKS = "document.addEventListener('click',e=>{const a=e.target instanceof Element&&e.target.closest('a[href]');" +
+  "if(!a)return;const h=a.getAttribute('href');if((a.target==='_blank'||/^https?:/i.test(h))&&parent.p2kitHub?.openLink(h))e.preventDefault()},true)"
+
+/** A mounted page with what it needs injected first: `claude.use('desktop')` answering the filtered API, the srcdoc
+ *  fix for history.replaceState (see engine.ts BRIDGE), and its links opened by the hub. */
 export function withMount(html: string, name: string): string {
   const inject = `<script>{const n=${JSON.stringify(name)};window.claude={use:k=>k==='desktop'?Promise.resolve(parent.p2kitHub.desktopFor(n)):parent.claude.use(k)};` +
+    `${LINKS};` +
     "const rs=history.replaceState.bind(history);history.replaceState=(s,t,u)=>{try{rs(s,t,u)}catch(e){try{rs(s,t,'about:srcdoc'+(typeof u==='string'&&u.startsWith('#')?u:''))}catch(e2){}}}}</script>"
   return /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, match => `${match}\n${inject}`) : inject + html
 }

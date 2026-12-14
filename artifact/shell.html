@@ -77,6 +77,12 @@ iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff
     mkdir: path => desktop.fs.mkdir(path, { recursive: true }),
     rename: (from, to) => desktop.fs.rename(from, to),
     open: path => desktop.shell.openPath(path),
+    // macOS's open hands the URL to the default browser; no shell, so the URL is one argument whatever it holds.
+    openUrl: url => new Promise((resolve, reject) => {
+      const child = desktop.childProcess.spawn('/usr/bin/open', [url])
+      child.on('error', reject)
+      child.on('exit', code => code === 0 ? resolve() : reject(new Error(`open exited ${code}`)))
+    }),
   })
 
   // The board in the frame reaches the desk with fetch: the bridge it carries sends every '/…' call here.
@@ -145,6 +151,7 @@ iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#fff
     desktop.tray.set(merged).catch(error => console.log('p2kit hub tray:', error.message))
   }
   window.p2kitHub = {
+    openLink: href => desk?.openLink(href) ?? false,
     desktopFor: name => P2kit.makeMountedDesktop(desktop, name, {
       select,
       tray: (n, ask) => { asks[n] = ask; updateTray() },

@@ -89,6 +89,8 @@ test('a mounted page gets claude.use answering the filtered desktop and the srcd
   expect(page.indexOf('parent.p2kitHub.desktopFor(n)')).toBeLessThan(page.indexOf('<title>'))
   expect(page).toContain('const n="forge-desk"')
   expect(page).toContain('about:srcdoc')
+  // Its links go to the hub, which opens them in the browser: the app does not for a link clicked inside a frame.
+  expect(page).toContain('parent.p2kitHub?.openLink(h)')
 })
 
 test('every command of the app waits its turn in one queue, so the 32 slots of the artifact are never exceeded', async () => {

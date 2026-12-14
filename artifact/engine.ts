@@ -4,6 +4,7 @@
 import { loadProjects } from '../hooks/project'
 import { renderBoard } from '../hooks/board'
 import { ActionError, runAction } from './actions'
+import { getPluginRoots, LINKS } from './hub'
 export { runAction } from './actions'
 export { findApps, getPluginRoots, limitExec, makeMountedDesktop, mergeBadge, mergeTray, withMount } from './hub'
 
@@ -68,6 +69,7 @@ export type WritableBackend = Backend & {
   mkdir(path: string): Promise<void>
   rename(from: string, to: string): Promise<void>
   open(path: string): Promise<void>
+  openUrl(url: string): Promise<void>
 }
 
 // The board finds its server in a script starting exactly so (hooks/board.ts fetchDesk), and reaches it with fetch.
@@ -77,7 +79,11 @@ const SERVER_TAG = 'window.P2KIT_SERVER = '
 const BRIDGE = "{const real=window.fetch;window.fetch=(u,o)=>typeof u==='string'&&u.startsWith('/')?parent.p2kitDesk.fetch(u,o):real(u,o);" +
   "const rs=history.replaceState.bind(history);history.replaceState=(s,t,u)=>{try{rs(s,t,u)}catch(e){try{rs(s,t,'about:srcdoc'+(typeof u==='string'&&u.startsWith('#')?u:''))}catch(e2){}}}}"
 const withBridge = (html: string): string =>
-  html.replace('<head>', () => `<head>\n<script>${SERVER_TAG}{"token":"app"}</script>\n<script>${BRIDGE}</script>`)
+  html.replace('<head>', () => `<head>\n<script>${SERVER_TAG}{"token":"app"}</script>\n<script>${BRIDGE}${LINKS}</script>`)
+
+// Renders a project's Markdown document with the desk helper's own renderer, server/doc_page.py of the p2kit plugin.
+const RENDER_DOC = 'import sys; sys.path.insert(0, sys.argv[1]); from doc_page import document_page; ' +
+  "p = sys.argv[2]; sys.stdout.write(document_page(p, open(p, encoding='utf-8').read()))"
 
 /**
  * The desk helper's routes, answered in the app: `/` and `/desk.json` from the last read, `/action` for the .pm/-only
@@ -117,9 +123,31 @@ export function makeDesk(backend: WritableBackend, log?: (line: string) => void)
     if (path === '/presence') return json(200, { ok: true })
     return json(501, { error: `${path.slice(1)}: not in the desktop app yet — it needs the desk helper` })
   }
+  // A Markdown document of a registered project, rendered as the helper's /doc page into ~/.claude/p2kit/docs and opened in
+  // the browser; the .md itself, in its own app, when the plugin's renderer cannot be found or fails.
+  async function openDocument(path: string) {
+    if (!/\.md$/i.test(path) || path.split('/').includes('..') || !roots.some(root => path.startsWith(`${root}/`))) return
+    const p2kit = (await Promise.all((await getPluginRoots(backend)).map(async root => (await backend.exists(`${root}/server/doc_page.py`)) && /"name"\s*:\s*"p2kit"/.test(await backend.readFile(`${root}/.claude-plugin/plugin.json`).catch(() => '')) ? root : ''))).find(Boolean)
+    const page = p2kit ? await backend.exec(`${PATH}python3 -c ${quote(RENDER_DOC)} ${quote(`${p2kit}/server`)} ${quote(path)}`, { timeout: 15000 }) : null
+    if (!page || page.code !== 0) { log?.(`p2kit doc ${path}: ${page?.stderr || 'no renderer'}`); return backend.open(path) }
+    const dir = `${backend.home}/.claude/p2kit/docs`
+    const file = `${dir}/${path.replace(/^\//, '').replace(/[^\w.-]+/g, '_').slice(-150)}.html`
+    await backend.mkdir(dir)
+    await backend.writeFile(file, page.stdout)
+    await backend.open(file)
+  }
+  /** Opens a link clicked in the board or a mounted page: a web link in the browser, the board's /doc link as a rendered
+   *  document. Answers whether it took the link, at once; the opening runs on. */
+  const openLink = (href: string): boolean => {
+    const doc = /^\/doc\?path=(.*)$/.exec(href)
+    const opening = /^https?:\/\//i.test(href) ? backend.openUrl(href) : doc ? openDocument(decodeURIComponent(doc[1])) : null
+    opening?.catch(error => log?.(`p2kit link ${href}: ${error instanceof Error ? error.message : error}`))
+    return !!opening
+  }
   return {
     refresh,
     route,
+    openLink,
     get state() { return { html, count, errors, refreshedAt } },
     fetch: async (path: string, init?: { method?: string; body?: string }) => {
       const answer = await route(path.split('?')[0], init)
