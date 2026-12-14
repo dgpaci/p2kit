@@ -9,10 +9,10 @@ const HEALTH_MS = 2 * 1000
 // The helper this module started; '' while none runs. A reload of the module kills it.
 let started: Promise<string> | undefined
 
-/** The helper script inside the plugin, whichever of the plugin folder or its `.claude-plugin` the engine names. */
-async function getScriptPath($: EngineInterface): Promise<string> {
+/** A script of server/ inside the plugin, whichever of the plugin folder or its `.claude-plugin` the engine names. */
+export async function getScriptPath($: EngineInterface, name = 'desk_server.py'): Promise<string> {
   const root = $.plugin.root.replace(/\/\.claude-plugin\/?$/, '')
-  return `${root}/server/desk_server.py`
+  return `${root}/server/${name}`
 }
 
 /** Races `promise` against `ms`, cancelling the sleep once the answer is in; undefined on time out. */

@@ -125,6 +125,9 @@ allowed.
   with `curl`, its token passed on stdin.
   The app keeps the system title bar: with `titleBarStyle: 'hiddenInset'` plus `dragHeight`, the drag strip over the header took
   the clicks on its tabs and buttons in the installed app, whatever `app-region: no-drag` said. A browser test does not show this.
+- The moves of `.pm/` to and from the web desk (Refresh desk, Move to desk, Bring back) run `server/desk_transfer.py`: the pane
+  with `python3`, the browser page through the helper's `POST /transfer`; the app answers `GET /desks` with 404, so it hides them.
+  The script must run on macOS's own `python3` (3.9): no `tarfile` extraction `filter`, so it writes the checked members by hand.
 - The desktop app is also the hub of the desk plugins (`artifact/hub.ts`): it finds timesheet and forge-desk in the plugin
   folders, from `CLAUDE_CODE_PLUGIN_DIRS` of `~/.claude/settings.json`, then `~/.claude/plugins/installed_plugins.json`.
   Only the plugins in `MOUNTABLE` are mounted, because a mounted page runs with the hub's full access. Each page is read
