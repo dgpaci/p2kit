@@ -175,3 +175,67 @@ test('a work package naming items reads each one in its own repo and owns them o
   expect(lane.cards.map(card => `${card.repo}#${card.number}`)).toEqual(['core#3', 'app#7'])
   expect(lane.progress).toEqual({ closed: 1, total: 3 })
 })
+
+test('a repo of repos: listed without a label is read whole, beside a labelled one', async ($, on) => {
+  // wf:contract: A `repos:` entry without `label` is read whole (issue #134): its open issues are asked with no `labels=`, every open
+  // wf:contract: pull request and every open milestone is kept, and the closed issues of the flow are asked with no label. A labelled
+  // wf:contract: repo of the same project keeps reading only its labelled items.
+  const files: Record<string, string> = { ...FILES, '/t/meta/.pm/project.yaml': FILES['/t/meta/.pm/project.yaml']!.replace('hub.genro.com/acme/app, label: pm', 'hub.genro.com/acme/app') }
+  const fetched: string[] = []
+  const gh: string[] = []
+  let stored: Project[] = []
+  on('state.set', (_, e, next) => {
+    if (e.key === 'projects') stored = (e.value as { value: Project[] }).value
+    return next(e)
+  })
+  mock.store(on)
+  const clock = mock.clock(on)
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('command.register', () => ({ value: { command: 'pm-desk' } }))
+  on('env.get', () => ({ value: '/h' }))
+  on('fs.exists', (_, e) => ({ value: e.path in files }))
+  on('fs.read', (_, e) => ({ value: files[e.path] ?? '' }))
+  on('fs.list', (_, e) => ({ value: e.path === '/t/meta/.pm/work-packages' ? [{ name: 'WP-01.md', kind: 'file' as const, size: 0, mtimeMs: 0, isLink: false }] : [] }))
+  on('fs.write', () => ({ value: undefined }))
+  const reply = (body: unknown) => ({ value: { status: 200, ok: true, headers: {}, text: JSON.stringify(body) } })
+  const unlabelled = { number: 2, title: 'App issue, no label', html_url: 'https://hub.genro.com/acme/app/issues/2', updated_at: '2026-11-21T09:00:00Z', assignees: [], pull_request: null, labels: [] }
+  const loose = { number: 9, title: 'App pull, closes nothing', html_url: 'https://hub.genro.com/acme/app/pulls/9', updated_at: '2026-11-16T09:00:00Z', draft: false, user: user('lverdi'), body: '', labels: [] }
+  on('http.fetch', (_, e) => {
+    fetched.push(e.url)
+    const api = 'https://hub.genro.com/api/v1/repos/acme/app/'
+    if (e.url === `${api}issues?state=open&type=issues&limit=50&page=1`) return reply([...APP_ISSUES, unlabelled])
+    if (e.url === `${api}pulls?state=open&limit=50&page=1`) return reply([...APP_PULLS, loose])
+    if (e.url === `${api}milestones?state=open&limit=50`) return reply([...APP_MILESTONES, { title: 'Spare', id: 12, open_issues: 4, closed_issues: 0, due_on: null }])
+    if (e.url.includes('state=closed')) return reply([])
+    return { value: { status: 404, ok: false, headers: {}, text: '' } }
+  })
+  on('process.run', (_, e) => {
+    const answer = (exitCode: number, stdout = '', stderr = '') =>
+      ({ value: { exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false } })
+    if (e.argv[0] === 'gh') {
+      const path = e.argv[2] ?? ''
+      gh.push(path)
+      if (path === 'repos/acme/core/issues?state=open&per_page=100&labels=pm&page=1') return answer(0, JSON.stringify(CORE_ISSUES))
+      if (path === 'repos/acme/core/pulls?state=open&per_page=100&page=1') return answer(0, JSON.stringify(CORE_PULLS))
+      if (path === 'repos/acme/core/milestones?state=open&per_page=100') return answer(0, JSON.stringify(CORE_MILESTONES))
+      if (path.includes('state=closed')) return answer(0, '[]')
+      return answer(1, '', 'HTTP 404: Not Found\n')
+    }
+    return answer(1)
+  })
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.settle()
+  const meta = stored.find(project => project.name === 'Meta')!
+
+  expect(meta.errors.filter(line => !line.startsWith('WP-01'))).toEqual([])
+  expect(meta.forgeIssues.map(issue => [issue.repo, issue.number])).toEqual(expect.arrayContaining([['app', 1], ['app', 2], ['core', 1]]))
+  expect(meta.forgeIssues).toHaveLength(3)
+  expect(meta.forgePulls.map(pull => [pull.repo, pull.number])).toEqual(expect.arrayContaining([['app', 7], ['app', 9], ['core', 3], ['core', 4]]))
+  expect(meta.forgePulls.some(pull => pull.repo === 'core' && pull.number === 5)).toBe(false)
+  expect(meta.milestones.map(m => m.title).sort()).toEqual(['M1', 'Spare'])
+  expect(fetched.some(url => url.includes('/acme/app/') && url.includes('labels='))).toBe(false)
+  expect(fetched.some(url => url.includes('/acme/app/issues?state=closed'))).toBe(true)
+  expect(gh.some(path => path.startsWith('repos/acme/core/issues?state=closed') && path.includes('&labels=pm'))).toBe(true)
+})

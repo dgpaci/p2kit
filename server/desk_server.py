@@ -764,8 +764,8 @@ def detect_forge(url):
 
 
 def project_repos(root):
-    """The repos of .pm/project.yaml `repos:`, each {remote, label, name} named as the desk names it (hooks/repos.ts); None
-    when the project lists none and reads its origin. Only the flow-map form the schema documents is read."""
+    """The repos of .pm/project.yaml `repos:`, each {remote, label, name} named as the desk names it (hooks/repos.ts), label ''
+    for a repo read whole; None when the project lists none and reads its origin. Only the flow-map form the schema documents is read."""
     path = os.path.join(root, '.pm', 'project.yaml')
     lines = read_text(path).splitlines() if os.path.exists(path) else []
     start = next((n for n, line in enumerate(lines) if re.match(r'^repos:[ \t]*(#.*)?$', line)), None)
@@ -780,7 +780,7 @@ def project_repos(root):
             continue
         fields = dict((k.strip(), from_scalar(v)) for k, _, v in (part.partition(':') for part in match.group(1).split(',')))
         remote, label = fields.get('remote', '').strip().rstrip('/'), fields.get('label', '').strip()
-        if re.match(r'^[\w.-]+/[\w.-]+/[\w.-]+$', remote) and label and all(r['remote'].lower() != remote.lower() for r in found):
+        if re.match(r'^[\w.-]+/[\w.-]+/[\w.-]+$', remote) and all(r['remote'].lower() != remote.lower() for r in found):
             found.append({'remote': remote, 'label': label})
     short = lambda remote: remote.split('/')[2].lower()
     for repo in found:
