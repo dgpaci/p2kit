@@ -104,15 +104,39 @@ approvals:                      # Board decisions, written only after the human 
 hosted: {desk: https://desk.example.com/p/PORTAL, code: PORTAL, since: 2026-12-10}
 ```
 
-A project moved onto the hosted desk (p2kit-web's cutover) keeps only `project.yaml` in the
-checkout, with this marker appended: `desk` the project's URL on the web desk (required: without
-it the marker is ignored), `code` its code there, `since` the cutover date. Pulling the project back
-removes the marker.
+A project moved onto the hosted desk (p2kit-web's cutover, or **Move to desk** on the project
+desk) keeps only `project.yaml` in the checkout, with this marker appended: `desk` the web desk's
+URL, or the project's page on it (required: without it the marker is ignored), `code` its code
+there, `since` the cutover date. Pulling the project back removes the marker.
 
 On a hosted project the desk reads `project.yaml` and nothing else of `.pm/`, nor the forge: the
 pane and the browser page show a card with the name and a link to the desk. Every skill that writes
 `.pm/` refuses and points to the desk or its `p2kit-desk` MCP tools (`docs/hosted.md`). The plugin
 never reads the desk's data.
+
+### Moving .pm/ to and from the web desk
+
+The project's card in the pane and on the browser page offers three moves, by the project's pm or the
+site admin of the desk (`server/desk_transfer.py`, the plugin's copy of p2kit-web's cutover):
+
+- **Refresh desk from repo** (a project not hosted): sends `.pm/` to the desk as a read-only mirror;
+  nothing changes in the checkout, `.pm/` stays the source.
+- **Move to desk** (a project not hosted), confirmed first: sends `.pm/`, then deletes every `.pm/` file
+  but `project.yaml` and dot files and appends the `hosted:` marker. When the desk holds the project
+  already (a mirror, an earlier move), a second confirmation replaces it.
+- **Bring back to .pm/** (a hosted project), confirmed first: asks the desk for the project, unpacks it
+  beside `.pm/`, then writes it back, `project.yaml` included: the marker is gone and the desk keeps the
+  project read-only.
+
+Nothing is committed: the user commits. The moves show only when a desk is set up, in
+`~/.config/p2kit/desks.json`, readable by the user alone (`chmod 600`), never in a repo:
+
+```json
+{"desks": [{"url": "https://desk.example.com", "key": "gak_..."}]}
+```
+
+`key` is the user's `gak_` key on that desk. Mirror and Move go to the first desk; Bring back to the one
+the marker's `desk` names. The key goes only to its desk: the pane and the page never see it.
 
 ### Continuous stage
 
