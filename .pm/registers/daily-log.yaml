@@ -13,6 +13,39 @@ entries:
   - { id: D-012, date: 2026-11-27, kind: event, source: forge, text: 'pull request merged: Desk: Draft with Claude in the action dialogs', ref: '#99' }
   - { id: D-013, date: 2026-11-27, kind: decision, source: manual, text: 'desk buttons use the + form: + issue, + risk, + problem, + log, + iteration, + report, + document, + work package', ref: '#94' }
   - { id: D-014, date: 2026-11-27, kind: decision, source: manual, text: 'Draft with Claude: default model sonnet, no spend cap per click', ref: '#95' }
-  - { id: D-015, date: 2026-11-27, kind: action, source: manual, text: 'resume from #78, the objectives review', owner: Davide Paci, status: open, ref: '#78' }
-  - { id: D-016, date: 2026-12-01, kind: event, source: manual, text: 'issue closed: Desk: the + dialogs as a live Claude session — Claude proposes, the user says yes or no (#104)' }
-  - { id: D-017, date: 2026-12-01, kind: event, source: manual, text: 'issue closed: Desk: + log offers "update log" as default kind, which runs pm-log on the day (#103)' }
+  - { id: D-015, date: 2026-11-27, kind: action, source: manual, text: 'resume from #78, the objectives review', owner: Davide Paci, status: done, ref: '#78' }
+  - { id: D-016, date: 2026-12-01, kind: event, source: forge, text: 'issue closed: Desk: the + dialogs as a live Claude session — Claude proposes, the user says yes or no', ref: '#104' }
+  - { id: D-017, date: 2026-12-01, kind: event, source: forge, text: 'issue closed: Desk: + log offers "update log" as default kind, which runs pm-log on the day', ref: '#103' }
+  - { id: D-018, date: 2026-11-30, kind: event, source: forge, text: 'issue closed: Desk: make the browser desk fluid and self-sufficient for routine operations', ref: '#93' }
+  - { id: D-019, date: 2026-11-30, kind: event, source: forge, text: 'pull request merged: Desk: fluid and self-sufficient browser desk for routine operations', ref: '#101' }
+  - { id: D-020, date: 2026-12-01, kind: event, source: forge, text: 'issue closed: Desk: proposals of one register all preview the same id', ref: '#108' }
+  - { id: D-021, date: 2026-12-01, kind: event, source: forge, text: 'issue closed: Desk: a desk written by another p2kit version reloads the page under an open conversation', ref: '#106' }
+  - { id: D-022, date: 2026-12-01, kind: event, source: forge, text: 'pull request merged: Docs: align README, guide, scope and schema with the PRs merged since #81', ref: '#110' }
+  - { id: D-023, date: 2026-12-01, kind: event, source: forge, text: 'pull request merged: Desk: proposals numbered in sequence, Daily Log newest first', ref: '#109' }
+  - { id: D-024, date: 2026-12-01, kind: event, source: forge, text: 'pull request merged: Desk: an open dialog holds the reload a newer desk version asks for', ref: '#107' }
+  - { id: D-025, date: 2026-12-01, kind: event, source: forge, text: 'pull request merged: Desk: the + dialogs as a live Claude session — Claude proposes, the user says yes or no', ref: '#105' }
+  - { id: D-026, date: 2026-12-02, kind: event, source: forge, text: 'issue closed: Desk presence: record desk time automatically, round timesheet lines to 15 minutes', ref: '#119' }
+  - { id: D-027, date: 2026-12-02, kind: event, source: forge, text: 'issue closed: Desk: catch up on days whose time or forge events were never logged', ref: '#111' }
+  - { id: D-028, date: 2026-12-02, kind: event, source: forge, text: 'issue closed: Desk: refresh the browser desk without a Claude session', ref: '#102' }
+  - { id: D-029, date: 2026-12-02, kind: event, source: forge, text: 'issue closed: Sync desk changes to the forge: choose the forge entity that mirrors the project', ref: '#84' }
+  - { id: D-030, date: 2026-12-02, kind: event, source: forge, text: "issue closed: Objectives review: check the brief's objectives and write the review document", ref: '#78' }
+  - { id: D-031, date: 2026-12-02, kind: event, source: forge, text: 'issue closed: Desk: Needs attention in three boxes, readiness only on assigned issues', ref: '#115' }
+  - { id: D-032, date: 2026-12-02, kind: event, source: forge, text: 'issue closed: pm-log: deduplicate forge events by event and ref, not by ref alone', ref: '#100' }
+  - { id: D-033, date: 2026-12-02, kind: event, source: forge, text: 'issue closed: Timesheet: parallel Claude sessions each keep their time', ref: '#112' }
+  - { id: D-034, date: 2026-12-02, kind: event, source: forge, text: 'pull request merged: Desk presence: record desk time automatically, round timesheet lines to 15 minutes', ref: '#121' }
+  - { id: D-035, date: 2026-12-02, kind: event, source: forge, text: 'pull request merged: Desk: catch up on days whose time or forge events were never logged', ref: '#120' }
+  - { id: D-036, date: 2026-12-02, kind: event, source: forge, text: 'pull request merged: feat(desk): mirror work package completion and action owners on the forge', ref: '#118' }
+  - { id: D-037, date: 2026-12-02, kind: event, source: forge, text: 'pull request merged: feat(skills): add pm-review, the objectives review the Board decides on', ref: '#117' }
+  - { id: D-038, date: 2026-12-02, kind: event, source: forge, text: 'pull request merged: Desk: Needs attention in three boxes, readiness only on assigned issues', ref: '#116' }
+  - { id: D-039, date: 2026-12-02, kind: event, source: forge, text: 'pull request merged: pm-log: deduplicate forge events by event and ref', ref: '#114' }
+  - { id: D-040, date: 2026-12-02, kind: event, source: forge, text: 'pull request merged: Timesheet: parallel Claude sessions each keep their time', ref: '#113' }
+  - { id: D-041, date: 2026-12-05, kind: event, source: forge, text: 'issue closed: Pane: redesign the Desktop pane in the forge-desk style', ref: '#122' }
+  - { id: D-042, date: 2026-12-05, kind: event, source: forge, text: 'pull request merged: feat: redesign the Claude Desktop pane of the project desk', ref: '#123' }
+  - { id: D-043, date: 2026-12-09, kind: event, source: forge, text: 'pull request merged: docs: align README and guide with the PRs merged since #113', ref: '#124' }
+  - { id: D-044, date: 2026-12-11, kind: event, source: forge, text: 'issue opened: Notify when something new happens on the desk', ref: '#130' }
+  - { id: D-045, date: 2026-12-11, kind: event, source: forge, text: 'issue opened: Readiness headings as the contract of a piece', ref: '#129' }
+  - { id: D-046, date: 2026-12-11, kind: event, source: forge, text: 'issue opened: Plan in the WP body', ref: '#128' }
+  - { id: D-047, date: 2026-12-11, kind: event, source: forge, text: 'pull request merged: Make the desk app the one app of timesheet and forge-desk too', ref: '#127' }
+  - { id: D-048, date: 2026-12-11, kind: event, source: forge, text: 'pull request merged: Run the project desk as a Claude desktop app, opened from the pane', ref: '#126' }
+  - { id: D-049, date: 2026-12-11, kind: event, source: forge, text: 'pull request merged: feat: recognise a project hosted on the web desk', ref: '#125' }
+  - { id: D-050, date: 2026-12-11, kind: decision, source: manual, text: 'notifications: the core is integrating the forge-desk notifications (dgpaci/forge-desk#9) through the hub; p2kit adds only the .pm/ events', ref: '#130' }

@@ -25,6 +25,11 @@ team:
   wip_limit: 3
   people:
     Davide Paci: { login: dgpaci }
+repos:
+  - { remote: github.com/dgpaci/p2kit }
+  - { remote: github.com/dgpaci/p2kit-web }
+  - { remote: github.com/dgpaci/forge-desk }
+  - { remote: github.com/dgpaci/timesheet }
 reporting:
   highlight_every_days: 14
   last_highlight: null
@@ -77,3 +82,7 @@ approvals:
     by: Davide Paci
     date: 2026-12-11
     note: "WP-07 Delivery discipline authorized in stage 3, due 2026-12-31, estimate 12 h, horizon now; stated in chat"
+  - decision: approve-brief-v0.5
+    by: Davide Paci
+    date: 2026-12-14
+    note: "brief v0.5 approved in chat: scope extended to forge-desk and timesheet, O-9 one project for the family (WP-07 #134 #135, WP-08, WP-09); repos: lists the four repos, read whole"

@@ -1,9 +1,9 @@
 ---
 title: Project Brief
 product: brief
-version: 0.4
+version: 0.5
 status: approved
-updated: 2026-12-02
+updated: 2026-12-14
 ---
 
 # Project Brief — p2kit
@@ -57,6 +57,10 @@ Ticked only after the Board states in chat that the objective is met.
   always reachable again by export. *Done when:* a PM and a developer work on p2kit and anaci on
   the hosted desk at the same time, and either project can be exported back to `.pm/` and keep
   working in the plugin. Served by WP-06.
+- [ ] **O-9** One project for the family — p2kit coordinates p2kit-web, forge-desk and timesheet:
+  their issues on its desk, a work package each, their time in its timesheets. *Done when:* p2kit's
+  desk shows the open issues of the four repos, and a day of time on forge-desk reaches p2kit's
+  timesheet. Served by WP-07 (#134, #135), WP-08, WP-09.
 
 ## Desired outcome
 A project manager runs a project from the desk without falling back to the forge's web UI or to
@@ -66,7 +70,9 @@ notes kept elsewhere: the board shows where things stand and what is missing, an
 ## Scope
 - **In:** the skills, the project desk (pane and browser page) with its actions and drag & drop,
   the `.pm/` schema and its documentation, the forge integration (GitHub and Forgejo), the hosted
-  desk kajenn-p2kit (`dgpaci/p2kit-web`) and the way back from it to `.pm/`.
+  desk kajenn-p2kit (`dgpaci/p2kit-web`) and the way back from it to `.pm/`; the sibling plugins
+  p2kit coordinates — forge-desk (`dgpaci/forge-desk`) and timesheet (`dgpaci/timesheet`) — whose
+  issues, work packages and time are run from this project.
 - **Out:** an issue tracker of p2kit's own — issues, assignees and milestones live on the forge,
   and the desk acts on them there; text copied from the official PRINCE2 manual.
 
