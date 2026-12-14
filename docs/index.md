@@ -44,6 +44,11 @@ desktop app and choose *Install as app*. It shows the same desk and writes `.pm/
 the clock and conversations with Claude, use the browser page. If you also use the timesheet and forge-desk plugins, their
 apps open in tabs of the same window (*Desk*, *Timesheet*, *Forge desk*), and a single menu bar item gathers all three.
 
+Every user publishes **their own copy** of the desktop app. To give it to someone, have them install the p2kit plugin and
+run `/pm-app`. Do not send your artifact link or the installed `.app`: the `.app` only points at your artifact. The app reads
+files and runs commands, and Claude grants that access only on an artifact of the user's own organization. The page holds
+no project data: each copy reads its own user's Mac.
+
 **Overview** — one row per project, its work themes (the work packages being delivered) below.
 The dot is the worst tolerance light; badges flag what needs you: an issue not ready, a person over
 their WIP limit, an open blocker.
