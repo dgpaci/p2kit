@@ -772,8 +772,9 @@ board, `/pm-log` the time the PM records after the fact, forge-desk the develope
 - `source` — the tool that wrote it (`p2kit-desk` the desk clock, `p2kit-presence` the desk presence,
   `p2kit-manual` an entry recorded after the fact, `forge-desk`). Other fields are ignored.
 
-An interval belongs to a project when its `remote` is the project's origin, or with no `remote`
-when its `project` is the project's folder. A line that does not read (bad JSON, `end` before
+An interval belongs to a project when its `remote` is the project's origin or, on a cross-repo
+project, one of the repos of `repos:` (issue #135), or with no `remote` when its `project` is the
+project's folder. A line that does not read (bad JSON, `end` before
 `start`, a `ref` that is not `#<n>`) is reported and skipped; a line whose `end` equals its `start` (a turn of
 no length) is skipped silently.
 
@@ -826,15 +827,19 @@ entries:
   - { date: 2026-11-26, kind: meeting, minutes: 60 }
 ```
 
-- One line per issue and kind of the day; time on the project has no `ref`. `minutes` is a positive
+- One line per issue and kind of the day; time on the project has no `ref`. On a cross-repo project the `ref` of
+  time on a repo of `repos:` carries the repo's name as the desk names it (`forge-desk#22`), so two repos' `#22` stay
+  two lines; lines written before the project listed `repos:` keep their bare `#n` and still read. `minutes` is a positive
   whole number: `/pm-log` rounds each line up to a quarter of an hour, 15 at least (a line under half a
   minute is left out), while the time log stays raw — so the timesheet and the Forgejo tracked times
   are multiples of 15; a line without it is the error `timesheets/<login>/<file>: <date> <ref> minutes is not
   a positive number` and is left out.
-- `wp` — the work package of the issue: the one whose `issue:` is it, else the one whose `milestone:`
-  is the issue's milestone on the forge; absent when none.
+- `wp` — the work package of the issue: the one naming it in `items:`, else the one whose `issue:` is it, else the
+  one whose `milestone:` is the issue's milestone on the forge; absent when none. On a cross-repo project `issue:` and
+  `milestone:` are matched on the first repo of `repos:` only, which is also where the login is asked.
 - `sent: true` — the line was added to the issue's tracked times on Forgejo (`POST
-  issues/<n>/times`, its minutes in seconds). GitHub has no time tracking: there the time stays here.
+  issues/<n>/times`, its minutes in seconds), on a cross-repo project on the line's own repo. GitHub has no time
+  tracking: there the time stays here, and a cross-repo line on a GitHub repo, or a bare `#n` one, is never sent.
 - The helper `server/timesheet.py` does the arithmetic, never the skill: `show` drafts a day with a
   hash, `write` writes the draft only while the log still gives that hash, and replaces a day already
   written only with `--replace` and never once sent; `push` sends to Forgejo the lines not yet sent.

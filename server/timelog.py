@@ -365,13 +365,17 @@ def line_minutes(seconds):
     return math.ceil(minutes / QUANTUM_MINUTES) * QUANTUM_MINUTES if minutes else 0
 
 
-def project_totals(intervals, seconds, root, remote):
-    """The seconds of a resolved day (`resolve_day`) that go to the project, per (ref, kind): the lines of its timesheet."""
+def project_totals(intervals, seconds, root, remote, names=None):
+    """The seconds of a resolved day (`resolve_day`) that go to the project, per (ref, kind): the lines of its timesheet.
+
+    `remote` is the project's remote or the set of them (belongs); `names` maps a remote to its repo name on a cross-repo project,
+    and the ref of an interval on that remote is qualified with it (`forge-desk#22`), so two repos' `#22` never merge."""
     totals = {}
     for index, spent in seconds.items():
         one = intervals[index]
         if belongs(one, root, remote):
-            key = (one.get('ref'), one.get('kind', 'dev'))
+            ref = one.get('ref')
+            key = ((names or {}).get(one.get('remote'), '') + ref if ref else ref, one.get('kind', 'dev'))
             totals[key] = totals.get(key, 0) + spent
     return totals
 
@@ -397,5 +401,11 @@ def minutes_by_project(home, day, remotes):
 
 
 def belongs(interval, root, remote):
-    """An interval is a project's when it names the project's origin, or, with no origin, the project's folder."""
-    return (remote is not None and interval.get('remote') == remote) or (interval.get('remote') is None and interval.get('project') == root)
+    """An interval is a project's when it names one of the project's remotes, or, with no remote, the project's folder.
+
+    `remote` is the project's origin (None when it has none), or the set of its remotes: on a cross-repo project the origin and
+    the repos of `repos:` (desk_server.time_remotes)."""
+    remotes = {remote} if remote is None or isinstance(remote, str) else set(remote)
+    if interval.get('remote') is None:
+        return interval.get('project') == root
+    return interval.get('remote') in remotes - {None}

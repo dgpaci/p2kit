@@ -35,7 +35,7 @@ def events(root, home, day):
 def pending(root, home, login=None):
     login = login or ds.timesheet_login(root, home)
     project = catchup.snapshot_project(ds.read_snapshot(home), root)
-    return {'login': login, 'days': catchup.pending_days(home, root, log_entries(root), project, login, timelog.now().date())}
+    return {'login': login, 'days': catchup.pending_days(home, root, log_entries(root), project, login, timelog.now().date(), ds.time_remotes(root)[0])}
 
 
 def main(argv=None):

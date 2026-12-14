@@ -312,6 +312,65 @@ class TimesheetTest(unittest.TestCase):
             timesheet.push(self.h.root, self.h.home, DAY, None, FakeForge(forge='github'))
 
 
+class CrossRepoTimesheetTest(unittest.TestCase):
+    """A project listing repos: (issue #135): the time on each of its repos is its own, each issue named with its repo."""
+
+    CORE, APP = 'github.com/acme/core', 'hub.example.com/acme/app'
+
+    def setUp(self):
+        self.h = Home()
+        with open(os.path.join(self.h.root, '.pm', 'project.yaml'), 'w') as handle:
+            handle.write(f'name: P\nrepos:\n  - {{ remote: {self.CORE} }}\n  - {{ remote: {self.APP}, label: pm }}\n')
+        self.h.wp('WP-03', 'items: [app#22]\n')
+        core, app = FakeForge({86: 'Timer'}, 'github'), FakeForge()
+        core.repo, app.repo = 'acme/core', 'acme/app'
+        core.call, core_call = (lambda method, path, body=None: core_call(method, path.replace('acme/core', 'acme/portal'), body)), core.call
+        self.forges = {'core': core, 'app': app}
+
+    def tearDown(self):
+        self.h.close()
+
+    def draft(self):
+        return timesheet.draft(self.h.root, self.h.home, DAY, None, self.forges)
+
+    def test_the_time_of_every_repo_is_the_projects_each_ref_qualified_with_its_repo(self):
+        self.h.log(at(9), at(10), '#22', remote=self.CORE, project='/clones/core')
+        self.h.log(at(10), at(10, 30), '#22', remote=self.APP, project='/clones/app')
+        self.h.log(at(11), at(12), '#85', remote=self.CORE, project='/clones/core')
+        self.h.log(at(12), at(12, 45), '#86', remote=self.CORE, project='/clones/core')
+        self.h.log(at(13), at(14), '#1', remote='github.com/acme/other', project='/clones/other')
+        self.h.log(at(15), at(15, 20), None, 'desk', remote=self.APP, source='p2kit-desk')
+        lines = self.draft()['lines']
+        self.assertEqual([(l['ref'], l['wp'], l['kind'], l['minutes']) for l in lines], [
+            ('app#22', 'WP-03', 'dev', 30), ('core#22', None, 'dev', 60), ('core#85', 'WP-01', 'dev', 60), ('core#86', 'WP-02', 'dev', 45),
+            (None, None, 'desk', 30),
+        ])
+        # issue: and milestone: are read on the first repo only: app#85 is not WP-01's.
+        self.assertIsNone(timesheet.wp_of('app#85', timesheet.wp_links(self.h.root), self.forges['core'], 'core'))
+        self.assertEqual(self.draft()['login'], 'pm')
+        self.assertEqual(ds.time_remotes(self.h.root), ({self.CORE, self.APP}, {self.CORE: 'core', self.APP: 'app'}))
+        self.assertEqual(timelog.project_minutes(self.h.home, DAY, self.h.root, ds.time_remotes(self.h.root)[0]), 30 + 60 + 60 + 45 + 30)
+
+    def test_push_sends_each_line_to_its_own_repo_on_forgejo_only(self):
+        self.h.log(at(9), at(10), '#22', remote=self.CORE)
+        self.h.log(at(10), at(10, 30), '#22', remote=self.APP)
+        timesheet.write(self.h.root, self.h.home, DAY, timesheet.draft_hash(self.draft()), None, False, self.forges)
+        path = os.path.join(self.h.root, '.pm', 'timesheets', 'pm', '2026-11.yaml')
+        with open(path, 'a') as handle:
+            handle.write("  - { date: 2026-11-26, ref: '#7', kind: dev, minutes: 15 }\n")  # written before repos:, bare
+        self.assertEqual(timesheet.push(self.h.root, self.h.home, DAY, None, self.forges)['sent'], [{'ref': 'app#22', 'minutes': 30}])
+        self.assertIn(('POST', 'repos/acme/app/issues/22/times', {'time': 1800, 'created': '2026-11-26T12:00:00Z'}), self.forges['app'].calls)
+        self.assertFalse(any(method == 'POST' for method, _, _ in self.forges['core'].calls))
+        with open(path) as handle:
+            text = handle.read()
+        self.assertIn("ref: 'app#22', wp: WP-03, kind: dev, minutes: 30, sent: true }", text)
+        self.assertIn("ref: 'core#22', kind: dev, minutes: 60 }", text)
+        with open(os.path.join(self.h.root, '.pm', 'project.yaml'), 'w') as handle:
+            handle.write(f'name: P\nrepos:\n  - {{ remote: {self.CORE} }}\n')
+        with self.assertRaisesRegex(timesheet.TimesheetError, 'only Forgejo'):
+            timesheet.push(self.h.root, self.h.home, DAY, None, self.forges)
+
+
 class PresenceTest(unittest.TestCase):
     """The desk presence (issue #119): the page's pings on a project's board become time on it, below any other time."""
 
