@@ -81,10 +81,15 @@ badge. The Team tab shows the roles on top, then each person with the
 - **Desktop app.** The same desk also runs as a Claude artifact installed as an app (🖥 on the pane). It reads the registered
   projects and their forge from your Mac with the mod's own code, and writes `.pm/` on the desk's actions: placing, status,
   link, notes, log, problems, risks. It needs no Python helper. It does not write the forge yet, and has no clock and no
-  conversations with Claude: for those use the browser desk (🌐). Each user publishes their own copy with `/pm-app`, then
-  installs it from the Claude desktop app. When the **timesheet** and **forge-desk** plugins are there, the app mounts their
+  conversations with Claude: for those use the browser desk (🌐). When the **timesheet** and **forge-desk** plugins are there, the app mounts their
   desktop apps in tabs beside the desk, read from the plugin folders on disk. All three share one menu bar item, so the
   separate Timesheet and Forge desk apps can be uninstalled.
+  **One copy per user.** To get the app, a person installs the p2kit plugin, runs `/pm-app`, opens the link it gives in the
+  Claude desktop app and chooses *Install as app*. Do not share your own artifact link, and do not copy the installed
+  `.app` (`~/Applications/Claude Apps/p2kit desk.app`): the `.app` only points at your artifact. The app needs the artifact's
+  *full access* to files and commands, and Claude allows that only on an artifact of the person's own organization. A copy
+  shared with someone outside it cannot read anything. A colleague using yours would depend on your publishing, and each of
+  your updates would ask them for access again. The page holds no data: each copy reads its own user's Mac.
 - **Work themes.** The work packages of a stage run in parallel; one linked with `/pm-link` to an
   issue, a milestone, a branch or issues and pull requests named one by one (`items:`) shows the phases of the phased-workflow plan found on its branch,
   each with what it adds, read with local git — or, with no plan, a bar of its milestone's closed

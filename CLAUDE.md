@@ -121,7 +121,9 @@ allowed.
   `hooks/edits.ts` (`artifact/actions.ts`). `artifact/index.html` is built by `artifact/build.sh` and committed: rebuild it after a
   change under `hooks/` and republish with `/pm-app`, or the app shows an older desk. The board runs in an `<iframe srcdoc>`: a
   relative URL there resolves against the parent page, so the bridge script rewrites `history.replaceState` onto `about:srcdoc`.
-  Without that rewrite every navigation click dies silently. The artifact's CSP blocks fetch to other hosts, so Forgejo is read
+  Without that rewrite every navigation click dies silently. A link clicked inside those frames opens nothing either: the app
+  opens in the browser only the links of its own page. The frames carry `hub.ts:LINKS`, which hands web links and the board's
+  `/doc` links to `makeDesk().openLink` (`/usr/bin/open`, and `server/doc_page.py` of the plugin for a document). The artifact's CSP blocks fetch to other hosts, so Forgejo is read
   with `curl`, its token passed on stdin.
   The app keeps the system title bar: with `titleBarStyle: 'hiddenInset'` plus `dragHeight`, the drag strip over the header took
   the clicks on its tabs and buttons in the installed app, whatever `app-region: no-drag` said. A browser test does not show this.

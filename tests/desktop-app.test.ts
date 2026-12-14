@@ -52,6 +52,37 @@ test('the app serves the board with its bridge and answers the helper routes it 
   expect((await desk.route('/session', post({}))).status).toBe(501)
 })
 
+test('a link clicked in the board opens in the browser, a /doc link as the document rendered by the plugin; others stay', async () => {
+  const { files, backend } = setUpHome()
+  files[`${HOME}/.claude/settings.json`] = JSON.stringify({ env: { CLAUDE_CODE_PLUGIN_DIRS: '/dev/p2kit' } })
+  files['/dev/p2kit/.claude-plugin/plugin.json'] = JSON.stringify({ name: 'p2kit' })
+  files['/dev/p2kit/server/doc_page.py'] = ''
+  files[`${ROOT}/.pm/brief.md`] = '# Brief\n'
+  const urls: string[] = [], opened: string[] = [], commands: string[] = []
+  const desk = makeDesk({
+    ...backend,
+    exec: async (command: string) => { commands.push(command); return { stdout: command.includes('python3') ? '<html>brief</html>' : '', stderr: '', code: command.includes('python3') ? 0 : 1 } },
+    open: async (path: string) => { opened.push(path) },
+    openUrl: async (url: string) => { urls.push(url) },
+  })
+  await desk.refresh(false)
+  expect((await desk.route('/')).body).toContain("parent.p2kitHub?.openLink(h)")
+  expect(desk.openLink('https://hub.genro.com/softwell/x/pulls/46')).toBe(true)
+  expect(urls).toEqual(['https://hub.genro.com/softwell/x/pulls/46'])
+  expect(desk.openLink(`/doc?path=${encodeURIComponent(`${ROOT}/.pm/brief.md`)}`)).toBe(true)
+  await new Promise(resolve => setTimeout(resolve, 0))
+  const page = `${HOME}/.claude/p2kit/docs/h_proj_.pm_brief.md.html`
+  expect(commands.find(c => c.includes('python3'))).toContain(' /dev/p2kit/server /h/proj/.pm/brief.md')
+  expect(files[page]).toBe('<html>brief</html>')
+  expect(opened).toEqual([page])
+  // A document outside the registered projects is taken but never read; a file link or a route keeps its own handler.
+  expect(desk.openLink(`/doc?path=${encodeURIComponent('/etc/x.md')}`)).toBe(true)
+  await new Promise(resolve => setTimeout(resolve, 0))
+  expect(opened).toEqual([page])
+  expect(desk.openLink('file:///h/proj/.pm/pid.md')).toBe(false)
+  expect(desk.openLink('#/h/proj')).toBe(false)
+})
+
 test('a .pm/ action is previewed, then written on its confirm, with the rules of hooks/edits.ts', async () => {
   const { files, backend } = setUpHome()
   const desk = makeDesk(backend)

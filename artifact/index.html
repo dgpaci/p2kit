@@ -4191,8 +4191,9 @@ setInterval(() => { if (dialogOpen || dragging || isTyping()) return; void redra
       }
     };
   }
+  var LINKS = "document.addEventListener('click',e=>{const a=e.target instanceof Element&&e.target.closest('a[href]');if(!a)return;const h=a.getAttribute('href');if((a.target==='_blank'||/^https?:/i.test(h))&&parent.p2kitHub?.openLink(h))e.preventDefault()},true)";
   function withMount(html, name) {
-    const inject = `<script>{const n=${JSON.stringify(name)};window.claude={use:k=>k==='desktop'?Promise.resolve(parent.p2kitHub.desktopFor(n)):parent.claude.use(k)};const rs=history.replaceState.bind(history);history.replaceState=(s,t,u)=>{try{rs(s,t,u)}catch(e){try{rs(s,t,'about:srcdoc'+(typeof u==='string'&&u.startsWith('#')?u:''))}catch(e2){}}}}<\/script>`;
+    const inject = `<script>{const n=${JSON.stringify(name)};window.claude={use:k=>k==='desktop'?Promise.resolve(parent.p2kitHub.desktopFor(n)):parent.claude.use(k)};${LINKS};const rs=history.replaceState.bind(history);history.replaceState=(s,t,u)=>{try{rs(s,t,u)}catch(e){try{rs(s,t,'about:srcdoc'+(typeof u==='string'&&u.startsWith('#')?u:''))}catch(e2){}}}}<\/script>`;
     return /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, (match) => `${match}
 ${inject}`) : inject + html;
   }
@@ -4246,7 +4247,8 @@ ${inject}`) : inject + html;
   var BRIDGE = "{const real=window.fetch;window.fetch=(u,o)=>typeof u==='string'&&u.startsWith('/')?parent.p2kitDesk.fetch(u,o):real(u,o);const rs=history.replaceState.bind(history);history.replaceState=(s,t,u)=>{try{rs(s,t,u)}catch(e){try{rs(s,t,'about:srcdoc'+(typeof u==='string'&&u.startsWith('#')?u:''))}catch(e2){}}}}";
   var withBridge = (html) => html.replace("<head>", () => `<head>
 <script>${SERVER_TAG}{"token":"app"}<\/script>
-<script>${BRIDGE}<\/script>`);
+<script>${BRIDGE}${LINKS}<\/script>`);
+  var RENDER_DOC = "import sys; sys.path.insert(0, sys.argv[1]); from doc_page import document_page; p = sys.argv[2]; sys.stdout.write(document_page(p, open(p, encoding='utf-8').read()))";
   function makeDesk(backend, log) {
     let html = "", roots = [], refreshedAt = "", errors = [], count = 0, reading = null;
     const refresh = (forced) => reading ??= (async () => {
@@ -4289,9 +4291,30 @@ ${inject}`) : inject + html;
       if (path === "/presence") return json(200, { ok: true });
       return json(501, { error: `${path.slice(1)}: not in the desktop app yet \u2014 it needs the desk helper` });
     }
+    async function openDocument(path) {
+      if (!/\.md$/i.test(path) || path.split("/").includes("..") || !roots.some((root) => path.startsWith(`${root}/`))) return;
+      const p2kit = (await Promise.all((await getPluginRoots(backend)).map(async (root) => await backend.exists(`${root}/server/doc_page.py`) && /"name"\s*:\s*"p2kit"/.test(await backend.readFile(`${root}/.claude-plugin/plugin.json`).catch(() => "")) ? root : ""))).find(Boolean);
+      const page = p2kit ? await backend.exec(`${PATH}python3 -c ${quote(RENDER_DOC)} ${quote(`${p2kit}/server`)} ${quote(path)}`, { timeout: 15e3 }) : null;
+      if (!page || page.code !== 0) {
+        log?.(`p2kit doc ${path}: ${page?.stderr || "no renderer"}`);
+        return backend.open(path);
+      }
+      const dir = `${backend.home}/.claude/p2kit/docs`;
+      const file = `${dir}/${path.replace(/^\//, "").replace(/[^\w.-]+/g, "_").slice(-150)}.html`;
+      await backend.mkdir(dir);
+      await backend.writeFile(file, page.stdout);
+      await backend.open(file);
+    }
+    const openLink = (href) => {
+      const doc = /^\/doc\?path=(.*)$/.exec(href);
+      const opening = /^https?:\/\//i.test(href) ? backend.openUrl(href) : doc ? openDocument(decodeURIComponent(doc[1])) : null;
+      opening?.catch((error) => log?.(`p2kit link ${href}: ${error instanceof Error ? error.message : error}`));
+      return !!opening;
+    };
     return {
       refresh,
       route,
+      openLink,
       get state() {
         return { html, count, errors, refreshedAt };
       },
@@ -4337,6 +4360,12 @@ ${inject}`) : inject + html;
     mkdir: path => desktop.fs.mkdir(path, { recursive: true }),
     rename: (from, to) => desktop.fs.rename(from, to),
     open: path => desktop.shell.openPath(path),
+    // macOS's open hands the URL to the default browser; no shell, so the URL is one argument whatever it holds.
+    openUrl: url => new Promise((resolve, reject) => {
+      const child = desktop.childProcess.spawn('/usr/bin/open', [url])
+      child.on('error', reject)
+      child.on('exit', code => code === 0 ? resolve() : reject(new Error(`open exited ${code}`)))
+    }),
   })
 
   // The board in the frame reaches the desk with fetch: the bridge it carries sends every '/…' call here.
@@ -4405,6 +4434,7 @@ ${inject}`) : inject + html;
     desktop.tray.set(merged).catch(error => console.log('p2kit hub tray:', error.message))
   }
   window.p2kitHub = {
+    openLink: href => desk?.openLink(href) ?? false,
     desktopFor: name => P2kit.makeMountedDesktop(desktop, name, {
       select,
       tray: (n, ask) => { asks[n] = ask; updateTray() },
