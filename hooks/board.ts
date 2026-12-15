@@ -1502,7 +1502,9 @@ function themePanel(p, w) {
   const served = (p.objectives || []).filter(o => (w.objectives || []).includes(o.id))
   return [
     el('p', {}, el('strong', { textContent: w.id + ' ' + w.title }), ' ',
-      el('span', { className: 'dim', textContent: [w.status, d.issue === null ? '' : '#' + d.issue, d.milestone && 'milestone ' + d.milestone, (d.items || []).length ? 'items ' + d.items.join(' ') : '', d.ref || d.branch, d.base && 'over ' + d.base].filter(Boolean).join(' · ') }), statusAction(p, w)),
+      el('span', { className: 'dim', textContent: [w.status, d.issue === null ? '' : '#' + d.issue, d.milestone && 'milestone ' + d.milestone, (d.items || []).length ? 'items ' + d.items.join(' ') : '', d.ref || d.branch, d.base && 'over ' + d.base].filter(Boolean).join(' · ') }), ' ',
+      // The work package's body is its plan (docs/pm-schema.md → Work packages): opened rendered, like a document.
+      docLink(w.path, 'Plan'), statusAction(p, w)),
     el('div', { className: 'forge' }, ...forgePills(d)),
     // The brief objectives the work package serves, above its phases.
     ...(served.length ? [el('h3', { textContent: 'Objectives' }), objectivesTable(p, served)] : []),
@@ -1749,7 +1751,7 @@ function workPackages(p) {
   const head = ['', 'Title', 'Stage', 'Status', 'Team manager', 'Due', ...(hasEffort ? ['Estimate', 'Actual', 'Deviation'] : []), '']
   // The id opens the work package's own page when it has one (a delivery to follow), else its file; the last cell holds the actions,
   // Link… only while nothing is linked.
-  const row = w => [w.delivery ? link(w.id, p.path + '/theme/' + w.id) : fileLink(w.path, w.id), w.title, w.stage === null ? '' : String(w.stage), wpStatus(w.status), w.teamManager, w.due,
+  const row = w => [w.delivery ? link(w.id, p.path + '/theme/' + w.id) : docLink(w.path, w.id), w.title, w.stage === null ? '' : String(w.stage), wpStatus(w.status), w.teamManager, w.due,
     ...(hasEffort ? [hours(w.estimate), w.tracked != null ? el('span', { title: 'from the timesheets', textContent: hours(w.actual) + ' ⏱' }) : hours(w.actual), w.deviation === null ? '' : signed(w.deviation)] : []),
     el('div', { className: 'row-actions' }, statusAction(p, w), w.delivery ? null : linkAction(p, w))]
   const groups = [...HORIZONS.map(([key, label]) => [label, byId(p.roadmap[key])]), ['Not placed', p.workPackages.filter(w => !placed.has(w.id))]]

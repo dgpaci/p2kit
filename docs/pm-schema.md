@@ -487,6 +487,29 @@ listed only in the Work packages tab. The desk never changes a status by itself.
 `id` is unique in the project: two files carrying the same one are the error
 `duplicate work package id <id> (<file>, <file>)`.
 
+*The body is the plan.* Below the frontmatter, a work package's body holds its plan, in four sections:
+
+```markdown
+## Objective
+What the work package delivers and why. **Done when:** the checkable condition that ends it.
+
+## Decided
+The decisions that bind the rest of the work, one bullet each, added as they are taken.
+
+## Must not break
+What the work must leave working: contracts, other work packages, older data.
+
+## Sequence
+1. **First deliverable** — the next ready piece, the one whose issue is open or opened next.
+2. **Second deliverable** — each one reviewable in one pull request.
+```
+
+The sections are a convention: the desk does not check them, and a body without them (a table, a
+list of items, an older work package) still renders. The desk links the body as a document: the
+work theme's *Plan* and the work package's id in the Work packages tab open it rendered by the
+helper (`/doc`); the pane's *Open file* opens the file. `/pm-initiate` and `/pm-package` draft a new
+work package's body with the four sections.
+
 *Archived plans.* `work-packages/WP-<nn>/` holds plans written before the work package's body was its
 plan (#128): the phased workflow's `plan.md`, `notes.md` and `verify.md` of each workflow, kept verbatim
 in one `<name>.md`, with the workflow's roadmap as `roadmap.md`. They are not products and carry no
