@@ -905,13 +905,19 @@ def wp_carrying(root, title):
     return None
 
 
+def plan_lines(title, items):
+    """The body of a new work package, its plan (docs/pm-schema.md → Work packages): the four sections, the packaged items
+    as the sequence, in the order they were picked; what only the user can tell is left to settle."""
+    sequence = [f"{n}. {item['ref']} {item['title']}" for n, item in enumerate(items, 1)] or ['Nothing packaged yet.']
+    return [f'# {title}', '', '## Objective', '', 'To settle. **Done when:** to settle.', '', '## Decided', '', 'Nothing yet.', '',
+            '## Must not break', '', 'To settle.', '', '## Sequence', '', *sequence]
+
+
 def wp_text(wp_id, title, stage, items):
     lines = ['---', f'id: {wp_id}', f'title: {to_scalar(title)}', 'product: work-package']
     if stage is not None:
         lines.append(f'stage: {stage}')
-    lines += ['status: draft', f'milestone: {to_scalar(title)}', '---', '', f'# {title}', '']
-    if items:
-        lines += ['Packaged items:', ''] + [f"- {item['ref']} {item['title']}" for item in items]
+    lines += ['status: draft', f'milestone: {to_scalar(title)}', '---', ''] + plan_lines(title, items)
     return '\n'.join(lines) + '\n'
 
 
@@ -1639,8 +1645,7 @@ def plan_package_items(root, home, request, forge=None):
     stage = current_stage(root)
     if stage is not None:
         lines.append(f'stage: {stage}')
-    lines += ['status: draft', f"items: {render_items([i['key'] for i in listed])}", '---', '', f'# {title}', '', 'Packaged items:', '']
-    lines += [f"- {i['ref']} {i['title']}" for i in listed]
+    lines += ['status: draft', f"items: {render_items([i['key'] for i in listed])}", '---', ''] + plan_lines(title, listed)
     wp = {'id': wp_id, 'file': os.path.join('.pm', 'work-packages', wp_id + '.md'), 'text': '\n'.join(lines) + '\n'}
     preview = {
         'kind': 'package-items', 'project': root, 'forge': ', '.join(dict.fromkeys(f'{f.host}/{f.repo}' for f in forges.values())),
