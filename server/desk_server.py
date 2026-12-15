@@ -22,9 +22,6 @@ through /action or /timesheet on the user's Yes. Its model is --draft-model, els
 with the Claude token of the desk, else whatever the CLI itself holds.
 GET /claude-token answers whether a Claude token is set; POST /claude-token {op: set|clear, token} keeps it in the macOS
 Keychain (generic password `p2kit-claude-token`), handed to `security` on stdin and to `claude -p` only, never to the page.
-GET /desks answers whether a web desk is set up; POST /transfer {project, op, replace} moves the project's .pm/ to or from it
-(server/desk_transfer.py): `mirror` refreshes the desk's read-only copy, `push` moves the project there, `pull` brings it back.
-The desks and their gak_ keys stay in ~/.config/p2kit/desks.json of the --timelog-home: no key ever reaches the page.
 
 stdout, read by the mod: `listening <port>` once, then `changed <scope> <project path>` per write, the scope `pm` when
 only .pm/ files changed and `forge` when the forge was written too: the mod reads the forge again only for the latter.
@@ -53,7 +50,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from desk_session import MAX_TEXT, ProposalRefused, Session, SessionError, Sessions, inside, session_command, session_env
 from doc_page import document_page
 import catchup
-import desk_transfer
 import timelog
 
 DESK_DIR = '.claude/p2kit'
@@ -1763,18 +1759,6 @@ def run_action(home, request, forge=None):
     return {'applied': True, 'done': apply(), 'summary': preview['summary'], 'scope': scope}, scope
 
 
-# ---------------------------------------------------------------- web desk
-
-def run_transfer(home, request, logs=None):
-    """`{project, op, replace}`: moves a registered project's .pm/ to or from the web desk (server/desk_transfer.py), with the desks
-    of `logs` (the real home, also for the dev desk). Returns the answer and the scope: 'pm' when the checkout changed, else ''."""
-    if not isinstance(request, dict) or request.get('op') not in desk_transfer.OPS:
-        raise ActionError(f"op must be one of {', '.join(desk_transfer.OPS)}")
-    root = project_root(home, request.get('project'))
-    result = desk_transfer.run(logs or home, request['op'], root, replace=request.get('replace') is True)
-    return result, ('' if request['op'] == 'mirror' else 'pm')
-
-
 # ---------------------------------------------------------------- clock
 
 def time_remotes(root):
@@ -2250,8 +2234,6 @@ class Handler(BaseHTTPRequestHandler):
             return self.answer(200, catch_up(self.server.home, self.server.logs))
         if self.path == '/claude-token':
             return self.answer(200, token_state())
-        if self.path == '/desks':
-            return self.answer(200, {'configured': desk_transfer.has_desk(self.server.logs)})
         # A document of a project, rendered from Markdown: a read, like the page, so it needs our Host and no token.
         url = urllib.parse.urlsplit(self.path)
         if url.path == '/doc':
@@ -2276,7 +2258,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.refuse(403, 'token')
         if (self.headers.get('Content-Type') or '').split(';')[0].strip() != 'application/json':
             return self.refuse(415, 'json only')
-        if self.path not in ('/action', '/open', '/clock', '/presence', '/session', '/timesheet', '/commit', '/claude-token', '/transfer'):
+        if self.path not in ('/action', '/open', '/clock', '/presence', '/session', '/timesheet', '/commit', '/claude-token'):
             return self.refuse(404, 'not found')
         length = int(self.headers.get('Content-Length') or 0)
         if length <= 0 or length > MAX_BODY:
@@ -2297,9 +2279,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == '/claude-token':
                 return self.answer(200, run_token(request))
             with self.server.lock:
-                if self.path == '/transfer':
-                    result, changed = run_transfer(self.server.home, request, self.server.logs)
-                elif self.path == '/timesheet':
+                if self.path == '/timesheet':
                     result, changed = run_timesheet(self.server.home, request, self.server.logs)
                 elif self.path == '/commit':
                     result, changed = run_commit(self.server.home, request)
@@ -2307,8 +2287,6 @@ class Handler(BaseHTTPRequestHandler):
                     result, changed = run_action(self.server.home, request)
         except ActionError as error:
             return self.refuse(409, str(error))
-        except desk_transfer.TransferError as error:
-            return self.answer(409, {'error': str(error), 'needsReplace': error.needs_replace})
         except (ValueError, OSError, subprocess.SubprocessError) as error:
             return self.refuse(500, f'{type(error).__name__}: {error}')
         if changed:
