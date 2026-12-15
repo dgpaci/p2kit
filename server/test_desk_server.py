@@ -439,7 +439,8 @@ class Package(unittest.TestCase):
         self.assertIn(('PATCH', 'repos/o/r/issues/18', {'milestone': 9}), self.forge.calls)
         self.assertEqual(self.p.read('.pm/work-packages/WP-02.md'),
                          '---\nid: WP-02\ntitle: Login\nproduct: work-package\nstage: 2\nstatus: draft\nmilestone: Login\n---\n\n'
-                         '# Login\n\nPackaged items:\n\n- #12 Login\n- PR #18 Fix\n')
+                         '# Login\n\n## Objective\n\nTo settle. **Done when:** to settle.\n\n## Decided\n\nNothing yet.\n\n## Must not break\n\nTo settle.\n\n## Sequence\n\n'
+                         '1. #12 Login\n2. PR #18 Fix\n')
 
     def test_an_item_in_another_milestone_stays_unless_moved(self):
         self.run_package(refs=['#12', 'PR #18'], title='Login')
@@ -449,7 +450,7 @@ class Package(unittest.TestCase):
         answer, result = self.run_package(title='Old', fromMilestone=True)
         self.assertEqual(answer['preview']['milestone']['action'], 'reuse')
         self.assertEqual(result['done'], ['WP-02 written'])
-        self.assertIn('- PR #18 Fix', self.p.read('.pm/work-packages/WP-02.md'))
+        self.assertIn('## Sequence\n\n1. PR #18 Fix\n', self.p.read('.pm/work-packages/WP-02.md'))
         with self.assertRaisesRegex(ds.ActionError, 'already carries'):
             self.run_package(title='Old', fromMilestone=True)
 
@@ -969,7 +970,8 @@ class CrossRepo(unittest.TestCase):
         self.assertEqual(result['done'], ['WP-02 written'])
         self.assertEqual(self.p.read('.pm/work-packages/WP-02.md'),
                          '---\nid: WP-02\ntitle: Login\nproduct: work-package\nstage: 2\nstatus: draft\nitems: [core#3, acme/app#7]\n---\n\n'
-                         '# Login\n\nPackaged items:\n\n- PR core#3 Core pull\n- acme/app#7 App issue\n')
+                         '# Login\n\n## Objective\n\nTo settle. **Done when:** to settle.\n\n## Decided\n\nNothing yet.\n\n## Must not break\n\nTo settle.\n\n## Sequence\n\n'
+                         '1. PR core#3 Core pull\n2. acme/app#7 App issue\n')
         self.assertFalse([c for f in self.forges.values() for c in f.calls if c[0] != 'GET'])
 
     def test_a_new_issue_is_created_on_the_picked_repo_and_joins_the_work_package(self):
@@ -1467,3 +1469,13 @@ class ClaudeToken(unittest.TestCase):
         self.assertEqual(keychain.calls, [])
         with self.assertRaisesRegex(ds.ActionError, 'no macOS Keychain here'):
             ds.run_token({'op': 'set', 'token': self.TOKEN}, FakeKeychain(missing=True), {})
+
+
+class PlanBody(unittest.TestCase):
+    def test_a_new_work_package_body_is_its_plan_with_the_items_as_sequence(self):
+        lines = ds.plan_lines('Login', [{'ref': '#12', 'title': 'Login'}])
+        self.assertEqual([l for l in lines if l.startswith('## ')], ['## Objective', '## Decided', '## Must not break', '## Sequence'])
+        self.assertEqual(lines[-1], '1. #12 Login')
+
+    def test_a_work_package_with_no_item_says_so_in_its_sequence(self):
+        self.assertEqual(ds.plan_lines('Login', [])[-3:], ['## Sequence', '', 'Nothing packaged yet.'])

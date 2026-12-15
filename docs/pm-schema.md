@@ -508,7 +508,8 @@ The sections are a convention: the desk does not check them, and a body without 
 list of items, an older work package) still renders. The desk links the body as a document: the
 work theme's *Plan* and the work package's id in the Work packages tab open it rendered by the
 helper (`/doc`); the pane's *Open file* opens the file. `/pm-initiate` and `/pm-package` draft a new
-work package's body with the four sections.
+work package's body with the four sections; the desk's *+ work package* writes them too, the picked items as the
+numbered Sequence and the other three sections left *to settle*.
 
 *Archived plans.* `work-packages/WP-<nn>/` holds plans written before the work package's body was its
 plan (#128): the phased workflow's `plan.md`, `notes.md` and `verify.md` of each workflow, kept verbatim
