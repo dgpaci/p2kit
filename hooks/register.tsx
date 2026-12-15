@@ -17,11 +17,9 @@ import { getWorkThemes, loadProjects } from './project'
 import type { Forced } from './project'
 import { getCoveredRiskCount, getDaysBetween, getDueActions, getIssueGroups, getUnmanagedRisks, SOON_DAYS, UNTOUCHED_DAYS } from './attention'
 import { getRiskResponseLine, getRiskState, isRiskCovered } from './risks'
-import { getDeskServer, getScriptPath } from './server'
+import { getDeskServer } from './server'
 import type { DeskChange } from './server'
 import { toSnapshot } from './snapshot'
-import { hasDesk, TRANSFER_LABEL, transferFromPane } from './transfer'
-import type { TransferOp } from './transfer'
 
 const PANE = 'p2kit-desk'
 const TITLE = 'Project desk'
@@ -165,11 +163,6 @@ async function editFromPane($: EngineInterface, path: string, summary: string, e
   await $.fs.write(path, change.text)
   $.ui.toast(`${summary}: done`)
   await reloadAfterWrite($)
-}
-
-/** A move of .pm/ to or from the web desk (hooks/transfer.ts); the desk is read again when the checkout changed. */
-async function transferPm($: EngineInterface, project: Project, op: TransferOp): Promise<void> {
-  if (await transferFromPane($, await getScriptPath($, 'desk_transfer.py'), project, op)) await reloadAfterWrite($)
 }
 
 /** The pane writes no forge: a work package's milestone stays open when it is completed or archived here (issue #84). */
@@ -353,13 +346,6 @@ export const register: Register = on => {
       const updated = getUpdatedText(state.refreshedAt, await $.clock.now())
       // A rounded dim card on Desktop; the terminal and mobile draw the same lines without a border. Red stays in the signals' text.
       const card = isDesktop ? { borderStyle: 'round' as const, borderDimColor: true } : {}
-      // The moves of .pm/ to and from the web desk: only with a desk set up, and on a .pm/ in the working tree (not read from git).
-      const isDeskSet = await hasDesk($)
-      const getTransferButton = (project: Project, op: TransferOp) => (
-        <Button key={`${op}:${project.path}`} plain onPress={() => void transferPm($, project, op)}>
-          <Text size="footnote">{TRANSFER_LABEL[op]}</Text>
-        </Button>
-      )
       // A project hosted on the web desk: its name and a link to the desk, nothing else of .pm/.
       const getHostedCard = (project: Project) => (
         <Box key={project.path} flexDirection="column" {...card}>
@@ -368,7 +354,6 @@ export const register: Register = on => {
           <Button key={`desk:${project.path}`} plain onPress={() => void openFile($, project.hosted?.desk ?? '')}>
             <Text size="footnote" color="blue" wrap="truncate-end">{project.hosted?.desk ?? ''}</Text>
           </Button>
-          {isDeskSet && !project.pmRef && getTransferButton(project, 'pull')}
         </Box>
       )
       const getStageText = ({ stage }: Project) =>
@@ -459,12 +444,6 @@ export const register: Register = on => {
                       <Button key={`session:${project.path}`} plain onPress={() => void openSession($, project)}>
                         <Text size="footnote">Open session</Text>
                       </Button>
-                      {isDeskSet && !project.pmRef && (
-                        <Box flexDirection="row" flexWrap="wrap" columnGap={2}>
-                          {getTransferButton(project, 'mirror')}
-                          {getTransferButton(project, 'push')}
-                        </Box>
-                      )}
                     </Box>
                   )}
                 </Box>

@@ -35,6 +35,9 @@ allowed.
 - The `.pm/` schema is documented in `docs/pm-schema.md`; change the doc together with the code
   (`hooks/project.ts`, `hooks/yaml.ts`) and the skills that write it.
 - YAML in `.pm/` stays within the subset `hooks/yaml.ts` parses (the mod has no Node and no npm).
+- Moving `.pm/` to and from the hosted desk (mirror, cutover, bring back) is p2kit-web's job, done from the
+  desk: the plugin only recognises the `hosted:` marker (p2kit#132 added one-click moves to the plugin; removed
+  2026-12-15 by the user's decision).
 - Ask the user whether a new branch should be a worktree or a plain branch.
 - Mod style reference: `~/sviluppo/claude/forge-desk`.
 
@@ -127,9 +130,6 @@ allowed.
   with `curl`, its token passed on stdin.
   The app keeps the system title bar: with `titleBarStyle: 'hiddenInset'` plus `dragHeight`, the drag strip over the header took
   the clicks on its tabs and buttons in the installed app, whatever `app-region: no-drag` said. A browser test does not show this.
-- The moves of `.pm/` to and from the web desk (Refresh desk, Move to desk, Bring back) run `server/desk_transfer.py`: the pane
-  with `python3`, the browser page through the helper's `POST /transfer`; the app answers `GET /desks` with 404, so it hides them.
-  The script must run on macOS's own `python3` (3.9): no `tarfile` extraction `filter`, so it writes the checked members by hand.
 - The desktop app is also the hub of the desk plugins (`artifact/hub.ts`): it finds timesheet and forge-desk in the plugin
   folders, from `CLAUDE_CODE_PLUGIN_DIRS` of `~/.claude/settings.json`, then `~/.claude/plugins/installed_plugins.json`.
   Only the plugins in `MOUNTABLE` are mounted, because a mounted page runs with the hub's full access. Each page is read

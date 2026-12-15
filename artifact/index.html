@@ -2565,57 +2565,6 @@ function tokenDialog() {
 }
 const tokenButton = () => server ? el('button', { className: 'act' + (tokenState && !tokenState.set ? ' warn' : ''), textContent: tokenState && tokenState.set ? 'Claude token \u2713' : 'Claude token',
   title: 'the token the conversations with Claude sign in with', onclick: tokenDialog }) : null
-// The moves of .pm/ to and from the web desk (server/desk_transfer.py): only with the helper and a desk set up in
-// ~/.config/p2kit/desks.json, whose keys the page never sees, and on a .pm/ in the working tree. Mirror refreshes the desk's
-// read-only copy and changes nothing here; push and pull change the checkout and are confirmed first. Nothing is committed.
-let desks = null
-async function readDesks() {
-  if (!server) return
-  try { desks = await fetch('/desks', { cache: 'no-store' }).then(r => r.json()) } catch (error) { return }
-  if (!dialogOpen) draw()
-}
-const TRANSFER = {
-  mirror: { label: 'Refresh desk from repo', title: 'send .pm/ to the web desk as a read-only copy; nothing changes here' },
-  push: { label: 'Move to desk', yes: 'Move', title: 'the web desk becomes the source of .pm/',
-    question: p => '.pm/ is sent to the web desk, which becomes its source: here every .pm/ file but project.yaml (and dot files) is deleted and project.yaml gets the hosted: marker. Git still has the files.' },
-  pull: { label: 'Bring back to .pm/', yes: 'Bring back', title: "write the desk's .pm/ back into this checkout",
-    question: p => "The desk's .pm/ is written into this checkout, project.yaml included, and the hosted: marker goes; " + (p.hosted ? p.hosted.desk : 'the desk') + ' keeps the project read-only.' },
-}
-const transferButton = (p, op) => server && desks && desks.configured && !p.pmRef
-  ? el('button', { className: 'act', textContent: TRANSFER[op].label, title: TRANSFER[op].title, onclick: e => { e.stopPropagation(); transferDialog(p, op) } }) : null
-const transferText = (op, r) => op === 'mirror' ? r.project + ' refreshed on ' + r.desk + ': read-only there, .pm/ stays the source.'
-  : op === 'push' ? r.project + ' moved to ' + r.desk + ': ' + r.removed + ' files left .pm/, project.yaml carries the marker. Nothing is committed.'
-  : r.project + ' back in .pm/: ' + r.written + ' files written, the marker is gone. Nothing is committed.'
-// The helper's answer to a move; a refusal says whether the desk would take it with replace.
-async function transferPost(body) {
-  const res = await fetch('/transfer', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-P2kit-Token': server.token }, body: JSON.stringify(body) })
-  const answer = await res.json().catch(() => ({ error: 'HTTP ' + res.status }))
-  if (!res.ok) throw Object.assign(new Error(answer.error || 'HTTP ' + res.status), { needsReplace: Boolean(answer.needsReplace) })
-  return answer
-}
-function transferDialog(p, op) {
-  const title = TRANSFER[op].label + ' \xB7 ' + (p.code || p.name)
-  if (op === 'mirror') return runTransfer(p, op, false, openDialog(title))
-  const box = openDialog(title, el('p', { textContent: TRANSFER[op].question(p) }), el('p', { className: 'dim', textContent: 'Nothing is committed.' }),
-    buttons(closeButton('Cancel'), el('button', { className: 'primary', textContent: TRANSFER[op].yes, onclick: () => runTransfer(p, op, false, box) })))
-}
-async function runTransfer(p, op, replace, box) {
-  fill(box, el('p', { className: 'dim', textContent: op === 'pull' ? 'Reading the desk\u2026' : 'Sending .pm/ to the desk\u2026' }))
-  const before = await snapshotTime()
-  let result
-  try { result = await transferPost({ project: p.path, op, replace }) } catch (error) {
-    if (!error.needsReplace) return failed(box, 'Not moved', error)
-    return fill(box, el('h3', { textContent: 'The desk holds ' + (p.code || p.name) + ' already' }),
-      el('p', { textContent: 'A mirror or an earlier move put it there. Replace it with this .pm/ and move the project there?' }),
-      buttons(closeButton('Cancel'), el('button', { className: 'primary', textContent: 'Replace', onclick: () => runTransfer(p, op, true, box) })))
-  }
-  fill(box, el('h3', { textContent: TRANSFER[op].label }), el('p', { className: 'ok', textContent: transferText(op, result) }))
-  if (op === 'mirror') return box.append(buttons(closeButton()))
-  box.append(el('p', { className: 'dim', textContent: 'Reading the desk again\u2026' }))
-  if (!(await awaitDesk(before))) return box.append(el('p', { className: 'dim', textContent: 'The desk is not read again yet: reload the page later.' }), buttons(closeButton()))
-  await redrawFresh(true)
-  closeDialog()
-}
 // Log: update the day's log with Claude, the default (issue #104), or one entry of the Daily Log, source manual; an action may
 // carry an owner and a due day.
 const LOG_ENTRY_KINDS = ['decision', 'action', 'problem', 'event', 'note']
@@ -2891,7 +2840,7 @@ const shaNote = n => el('div', {}, el('span', { className: 'mono', textContent: 
 const hostedCard = p => el('div', { className: 'project' },
   el('div', { className: 'project-head' }, el('strong', { textContent: p.name }), ' ', el('span', { className: 'dim', textContent: p.code }),
     el('div', { className: 'facts' }, el('span', { className: 'dim', textContent: 'hosted on the web desk' + (p.hosted.since ? ' since ' + p.hosted.since : '') + ' \u2014 ' }),
-      el('a', { href: p.hosted.desk, target: '_blank', rel: 'noopener', textContent: p.hosted.desk }), ' ', transferButton(p, 'pull'))))
+      el('a', { href: p.hosted.desk, target: '_blank', rel: 'noopener', textContent: p.hosted.desk }))))
 
 function overview() {
   return [
@@ -2915,7 +2864,7 @@ function overview() {
             p.errors.length ? el('span', { className: 'err', textContent: '\u26A0 ' + p.errors.length + ' errors' }) : null,
             p.notReady ? pill('notready ' + p.notReady, 'notready') : null,
             ...wipBadges(p))),
-        el('span', {}, sessionLink(p), ' ', transferButton(p, 'mirror'), ' ', transferButton(p, 'push'))),
+        el('span', {}, sessionLink(p))),
       ...(p.themes.length ? p.themes.map(w => el('div', { className: 'theme-row', onclick: () => go(p.path + '/theme/' + w.id) },
         el('span', { className: 'tree', textContent: '\u2514' }),
         el('div', {}, el('span', { className: 'mono', textContent: w.id + ' ' }), w.title, completedPill(w)),
@@ -3671,7 +3620,6 @@ draw()
 readClock()
 readCatchUp()
 readToken()
-readDesks()
 // The page redraws in place on the desk the session wrote, keeping the selections and the filters. An open dialog holds it,
 // and so do a drag in progress and a field being typed in, which a redraw would take the focus from.
 const isTyping = () => { const n = document.activeElement; return Boolean(n) && ['INPUT', 'TEXTAREA', 'SELECT'].includes(n.tagName) && n.type !== 'checkbox' }
