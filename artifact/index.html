@@ -1970,8 +1970,18 @@ const skillLink = (p, skill, args) => p.linkBase + encodeURIComponent('[p2kit] U
 // The id of the conversation with Claude the open dialog holds (issue #104); closing or replacing the dialog ends it.
 let talking = null
 const endTalk = () => { const id = talking; talking = null; return id ? post({ op: 'close', id }, '/session').catch(() => {}) : Promise.resolve() }
+// A POST to the helper. When the helper is gone (a reload of p2kit stops it) fetch rejects with the browser's own text,
+// "Failed to fetch" or "Load failed": say what happened and how to get a helper back instead.
+const HELPER_GONE = 'The desk helper is not running any more: a reload of p2kit stops it. Open the desk again with \u{1F310} in the pane.'
+async function send(path, body) {
+  try {
+    return await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-P2kit-Token': server.token }, body: JSON.stringify(body) })
+  } catch (error) {
+    throw new Error(HELPER_GONE)
+  }
+}
 async function post(body, path = '/action') {
-  const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-P2kit-Token': server.token }, body: JSON.stringify(body) })
+  const res = await send(path, body)
   const answer = await res.json().catch(() => ({ error: 'HTTP ' + res.status }))
   if (!res.ok) throw Object.assign(new Error(answer.error || 'HTTP ' + res.status), { signIn: Boolean(answer.signIn) })
   return answer
@@ -1987,7 +1997,7 @@ const elapsed = start => { const m = Math.max(0, Math.floor((Date.now() - new Da
 const minutesText = m => (m >= 60 ? Math.floor(m / 60) + 'h ' : '') + (m % 60) + 'm'
 const setClock = state => { clock = state.clock || null; today = state.today || {} }
 async function clockPost(body) {
-  const res = await fetch('/clock', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-P2kit-Token': server.token }, body: JSON.stringify(body) })
+  const res = await send('/clock', body)
   const answer = await res.json().catch(() => ({ error: 'HTTP ' + res.status }))
   if (!res.ok) throw new Error(answer.error || 'HTTP ' + res.status)
   setClock(answer)
