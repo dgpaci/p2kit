@@ -13,6 +13,7 @@ committed with the code. The skills write it; the project desk reads it.
   business-case.md          Business Case            (full profile, or inside pid.md in light)
   stages/<n>/plan.md        Stage Plan of stage n
   work-packages/WP-<nn>.md  one Work Package per file
+  work-packages/WP-<nn>/<name>.md  plans archived with a work package, linked from its body
   reports/<date>-<kind>.md  highlight (/pm-report); checkpoint, exception, end-stage, end-project, lessons (/pm-document)
   reports/<date>-problem-I-<nnn>.md  report of a Problems register entry for the Board (/pm-problem)
   presentations/WP-<nn>.md  presentation of a work package to its users and the Board (/pm-present), listed under Documents
@@ -485,6 +486,12 @@ listed only in the Work packages tab. The desk never changes a status by itself.
 
 `id` is unique in the project: two files carrying the same one are the error
 `duplicate work package id <id> (<file>, <file>)`.
+
+*Archived plans.* `work-packages/WP-<nn>/` holds plans written before the work package's body was its
+plan (#128): the phased workflow's `plan.md`, `notes.md` and `verify.md` of each workflow, kept verbatim
+in one `<name>.md`, with the workflow's roadmap as `roadmap.md`. They are not products and carry no
+frontmatter; the work package's body links them under `## Plans`. Nothing reads the folder: the desk
+and the helper list only the `.md` files directly under `work-packages/`.
 
 ### Effort
 
