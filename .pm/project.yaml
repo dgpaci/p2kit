@@ -8,7 +8,7 @@ stage:
   current: 3
   name: Hosted desk
   start: 2026-12-02
-  planned_end: 2026-12-31
+  planned_end: 2027-01-15
 tolerances:
   time: { limit: 0, used: 0, unit: days }
   cost: { limit: 0, used: 0, unit: EUR }
@@ -32,7 +32,7 @@ repos:
   - { remote: github.com/dgpaci/timesheet }
 reporting:
   highlight_every_days: 14
-  last_highlight: null
+  last_highlight: 2026-12-22
 approvals:
   - decision: authorize-initiation
     by: Davide Paci
@@ -86,3 +86,11 @@ approvals:
     by: Davide Paci
     date: 2026-12-14
     note: "brief v0.5 approved in chat: scope extended to forge-desk and timesheet, O-9 one project for the family (WP-07 #134 #135, WP-08, WP-09); repos: lists the four repos, read whole"
+  - decision: extend-stage-3
+    by: Davide Paci
+    date: 2026-12-22
+    note: "stage 3 and WP-06 end 2027-01-15 instead of 2026-12-31; stated in chat"
+  - decision: authorize-wp-08-wp-09
+    by: Davide Paci
+    date: 2026-12-22
+    note: "WP-08 Forge desk and WP-09 Timesheet authorized in stage 3, due 2027-01-15, estimate not set; stated in chat"
