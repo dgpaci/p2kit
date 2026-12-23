@@ -84,8 +84,9 @@ internal notes on its commits (here an open blocker).
 **Work packages** grouped by roadmap horizon, with status, estimate, actual and deviation; the id
 opens the work package's page, and the last column holds its action — *Link…* while nothing is
 linked, *Mark completed*, *Archive* once completed — drag one into
-another horizon, or above or below another, to place it, or onto *Not placed* to take it off the
-roadmap (an empty horizon shows as a drop zone); **Metrics** gives
+another horizon, or above or below another, to place it, or onto *Take off the roadmap*, in the bar that
+appears while dragging (an empty horizon shows as a drop zone). One with no horizon yet is last in
+*Later*, marked *to be placed*; the closed ones are folded under *Closed*; **Metrics** gives
 lead time, review and merge time and the weekly throughput.
 
 ![Work packages](images/work-packages.png)

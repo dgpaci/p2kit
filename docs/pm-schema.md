@@ -565,8 +565,8 @@ horizon are *not on the roadmap*, by id.
   ids, no risks, no effort.
 
 Nothing reads them back but the Documents list. The desk's Work packages tab groups the work
-packages in Now, Next and Later blocks, then *Not placed* with every other one (open with no
-horizon, or closed); the snapshot carries `roadmap: { now, next, later, unplaced }` (ids). In the
+packages in Now, Next and Later blocks: the open ones with no horizon come last in Later, marked *to
+be placed* (their files keep no `horizon:`), the closed ones in a folded *Closed* group; the snapshot carries `roadmap: { now, next, later, unplaced }` (ids). In the
 browser page an open work package is placed by drag and drop (see Desk actions, *Place*).
 
 ## Registers
@@ -996,7 +996,8 @@ cancelled work package.
 'WP-<nn>', side?: 'above' | 'below' }`, from a drag and drop in the Work packages tab (issue #67): an
 open work package's row dropped above or below a row of a horizon (by the half of the row under the
 pointer), on a horizon's group or its chip in the drag dock (last there; the chip is the way into an
-empty horizon), or on *Not placed* (`horizon: ''`, which removes `horizon:` and `rank:`). The
+empty horizon), or on the dock's *Take off the roadmap* (`horizon: ''`, which removes `horizon:` and
+`rank:`); beside one still to be placed it goes last. The
 horizon's group is its open work packages ordered as the desk orders them. The work package keeps its
 rank when it fits between its new neighbours, else takes the first free one between them; a group
 with no room, a tie or a work package without a rank is renumbered 1..n, writing only the files whose
@@ -1168,7 +1169,7 @@ attention, once overdue. A project's form has eight tabs, in this order:
 - **Board** — a swimlane per work package with a milestone (see Work themes).
 - **Activity** — open milestones, pull requests and issues, with the selection bar.
 - **Team** — the roles as chips on top, then one card per person.
-- **Work packages** — grouped Now / Next / Later / Not placed; estimate, actual and deviation
+- **Work packages** — grouped Now / Next / Later, the closed ones folded; estimate, actual and deviation
   only when some work package has them.
 - **Documents** — the `.pm/` products and the `documents` folders.
 - **Registers** — Risks (with response and verdict), Approvals, Problems (the PRINCE2 issue register, renamed next to the

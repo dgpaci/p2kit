@@ -1043,7 +1043,8 @@ function iterateDialog(p) {
 // member is assigned to them, on a work package attached to its milestone; a milestone dropped on a work package is linked to it.
 // While a drag is on, a dock lists the members and work packages that accept it, from any tab; Board lanes and Team members
 // accept a drop too. An open work package dragged in the Work packages tab is placed: dropped on a horizon group (or its dock
-// chip) it goes last there, on Not placed it leaves the roadmap, above or below a row it takes that place (issue #67).
+// chip) it goes last there, above or below a row it takes that place, on the dock's Take off the roadmap it goes back to be
+// placed (issues #67, #148).
 // Only with the helper, and never on a project whose .pm/ is read from git. dragging holds the reload.
 let dragging = null
 const loginsOf = assignees => assignees ? assignees.map(a => (a.login || a).toLowerCase()) : null
@@ -1052,18 +1053,19 @@ function assignRequest(item, m) {
   if (item.kind === 'milestone' || item.kind === 'wp' || !m.login || (item.logins && item.logins.includes(m.login.toLowerCase()))) return null
   return Object.assign({ kind: 'assign', number: item.number, login: m.login, op: 'add' }, item.repo ? { repo: item.repo } : {})
 }
-// The request a drop of a work package makes in a horizon ('' for Not placed), above or below the row beside or last; null
-// when it would leave the roadmap as it is.
+// The request a drop of a work package makes in a horizon ('' takes it off the roadmap), above or below the row beside or last;
+// null when it would leave the roadmap as it is. Beside one still to be placed, which has no place of its own, it goes last.
 function placeRequest(p, item, horizon, beside, side) {
   if (item.kind !== 'wp' || beside === item.id) return null
   if (!horizon) return item.isPlaced ? { kind: 'wp-place', target: item.id, horizon: '' } : null
   const order = (p.roadmap && p.roadmap[horizon]) || []
   const others = order.filter(id => id !== item.id)
+  if (!others.includes(beside)) beside = null
   const index = beside ? others.indexOf(beside) + (side === 'below' ? 1 : 0) : others.length
   if (order.indexOf(item.id) === index) return null
   return beside ? { kind: 'wp-place', target: item.id, horizon, beside, side } : { kind: 'wp-place', target: item.id, horizon }
 }
-const placeText = r => (r.horizon ? HORIZONS.find(h => h[0] === r.horizon)[1] : 'Not placed') + (r.beside ? ', ' + r.side + ' ' + r.beside : r.horizon ? ', last' : '')
+const placeText = r => r.horizon ? 'place in ' + HORIZONS.find(h => h[0] === r.horizon)[1] + (r.beside ? ', ' + r.side + ' ' + r.beside : ', last') : 'take off the roadmap'
 function wpRequest(p, item, w) {
   if (item.kind === 'wp' || ['archived', 'cancelled'].includes(w.status)) return null
   const milestone = w.delivery ? w.delivery.milestone : ''
@@ -1099,7 +1101,7 @@ function dropTarget(p, node, request, label) {
     node.classList.add('drop-over')
     node.classList.toggle('drop-above', wanted.side === 'above')
     node.classList.toggle('drop-below', wanted.side === 'below')
-    showTarget('→ ' + (wanted.kind === 'wp-place' ? 'place in ' + placeText(wanted)
+    showTarget('→ ' + (wanted.kind === 'wp-place' ? placeText(wanted)
       : (wanted.kind === 'assign' ? 'assign to ' : wanted.kind === 'wp-link' ? 'link to ' : 'attach to ') + label))
   })
   node.addEventListener('dragleave', e => { if (!node.contains(e.relatedTarget)) { unmark(node); showTarget('') } })
@@ -1118,7 +1120,7 @@ function showDock(p, item) {
   const members = item.kind === 'milestone' ? [] : p.team.filter(m => assignRequest(item, m))
   const packages = p.workPackages.filter(w => wpRequest(p, item, w))
   // A work package goes last in a horizon from its chip: the only way into a horizon with no work package, which shows no group.
-  const places = item.kind === 'wp' ? HORIZONS.concat([['', 'Not placed']]).filter(([key]) => placeRequest(p, item, key)) : []
+  const places = item.kind === 'wp' ? HORIZONS.concat([['', 'Take off the roadmap']]).filter(([key]) => placeRequest(p, item, key)) : []
   const dock = el('div', { className: 'dock', id: 'dock' }, el('div', { className: 'dock-row' }, el('strong', { textContent: 'Drop ' + item.ref + ' on' }),
     members.length ? el('span', { className: 'label', textContent: 'Assign to' }) : null,
     ...members.map(m => chip(m.person, x => assignRequest(x, m))),
@@ -1740,43 +1742,49 @@ function iterations(p) {
   return tableOf(['#', 'Goal', 'Dates', 'WPs', 'Status', 'Result'], p.iterations.slice().reverse().map(it => [String(it.number), it.goal, (it.start || '—') + ' → ' + (it.end || '—'), wps(it), it.status, it.result]))
 }
 
-// Work packages grouped by roadmap horizon: Now, Next, Later in p.roadmap order, then every other one as Not placed (open with
-// no horizon, or closed). Estimate, actual and deviation are columns only when some work package carries one of them.
+// Work packages grouped by roadmap horizon: Now, Next, Later in p.roadmap order; the open ones with no horizon come last in
+// Later, marked "to be placed" (their files keep no horizon), the closed ones in a folded group of their own. Estimate, actual and deviation are columns only when some work package carries one of them.
 const HORIZONS = [['now', 'Now'], ['next', 'Next'], ['later', 'Later']]
 function workPackages(p) {
   if (!p.workPackages.length) return el('p', { className: 'dim', textContent: "None yet: run /pm-initiate or /pm-package in the project's repo." })
   const byId = ids => ids.map(id => p.workPackages.find(w => w.id === id)).filter(Boolean)
   const placed = new Set(HORIZONS.flatMap(([key]) => p.roadmap[key]))
+  const isUnplaced = w => isOpenWp(w) && !placed.has(w.id)
+  const closed = p.workPackages.filter(w => !isOpenWp(w))
   const hasEffort = p.workPackages.some(w => w.estimate !== null || w.actual !== null)
   const head = ['', 'Title', 'Stage', 'Status', 'Team manager', 'Due', ...(hasEffort ? ['Estimate', 'Actual', 'Deviation'] : []), '']
   // The id opens the work package's own page when it has one (a delivery to follow), else its file; the last cell holds the actions,
   // Link… only while nothing is linked.
-  const row = w => [w.delivery ? link(w.id, p.path + '/theme/' + w.id) : docLink(w.path, w.id), w.title, w.stage === null ? '' : String(w.stage), wpStatus(w.status), w.teamManager, w.due,
+  const row = w => [w.delivery ? link(w.id, p.path + '/theme/' + w.id) : docLink(w.path, w.id), isUnplaced(w) ? el('span', {}, w.title, el('span', { className: 'dim', textContent: ' · to be placed' })) : w.title, w.stage === null ? '' : String(w.stage), wpStatus(w.status), w.teamManager, w.due,
     ...(hasEffort ? [hours(w.estimate), w.tracked != null ? el('span', { title: 'from the timesheets', textContent: hours(w.actual) + ' ⏱' }) : hours(w.actual), w.deviation === null ? '' : signed(w.deviation)] : []),
     el('div', { className: 'row-actions' }, statusAction(p, w), w.delivery ? null : linkAction(p, w))]
-  const groups = [...HORIZONS.map(([key, label]) => [label, byId(p.roadmap[key])]), ['Not placed', p.workPackages.filter(w => !placed.has(w.id))]]
+  const groups = HORIZONS.map(([key, label]) => [label, byId(p.roadmap[key]).concat(key === 'later' ? p.workPackages.filter(isUnplaced) : []), key])
   const empty = groups.filter(g => !g[1].length).map(g => g[0])
   const canPlace = server && !p.pmRef && p.workPackages.some(isOpenWp)
   // Placed by drag and drop: an open work package's row is dragged; a horizon's row takes it above or below itself (by the half
-  // of the row under the pointer), the group's title takes it last, Not placed anywhere takes it off the roadmap.
+  // of the row under the pointer), the group's title takes it last, the dock's chip takes it off the roadmap.
   const placeRow = (tr, w, key) => {
     if (!isOpenWp(w)) return tr
     draggable(p, tr, { kind: 'wp', ref: w.id, id: w.id, isPlaced: Boolean(w.horizon) || (w.rank !== null && w.rank !== undefined) })
     const side = e => e.clientY > tr.getBoundingClientRect().top + tr.offsetHeight / 2 ? 'below' : 'above'
-    return key ? dropTarget(p, tr, (x, e) => placeRequest(p, x, key, w.id, side(e))) : tr
+    return dropTarget(p, tr, (x, e) => placeRequest(p, x, key, w.id, side(e)))
   }
   // An empty group is still a drop zone while work packages can be placed: with nothing placed yet, Now, Next and Later have
   // no row to drop on.
-  const group = (label, list) => {
-    const key = (HORIZONS.find(h => h[1] === label) || [''])[0]
+  const group = (label, list, key) => {
     const body = list.length ? tableOf(head, list.map(row), (tr, i) => placeRow(tr, list[i], key)) : el('div', { className: 'drop-zone', textContent: 'Drop a work package here' })
     const block = el('div', {}, blockTitle(label, String(list.length)), body)
-    return canPlace ? dropTarget(p, block, (x, e) => key && e.target.closest && e.target.closest('tbody tr') ? null : placeRequest(p, x, key), label) : block
+    return canPlace ? dropTarget(p, block, (x, e) => e.target.closest && e.target.closest('tbody tr') ? null : placeRequest(p, x, key), label) : block
   }
+  const closedKey = p.path + ':wps:closed'
+  const closedGroup = () => el('div', {},
+    el('button', { className: 'attn-sub attn-toggle', onclick: () => attentionToggle(closedKey) }, (attentionOpen.has(closedKey) ? '▾ ' : '▸ ') + 'Closed · ' + closed.length),
+    attentionOpen.has(closedKey) ? tableOf(head, closed.map(row)) : null)
   return el('div', {},
     p.effort ? el('p', { textContent: stageEffort(p.effort) }) : null,
     canPlace ? el('p', { className: 'dim', textContent: 'Drag a work package to another horizon, or above or below another one, to place it.' }) : null,
-    ...groups.filter(g => canPlace || g[1].length).map(([label, list]) => group(label, list)),
+    ...groups.filter(g => canPlace || g[1].length).map(g => group(...g)),
+    closed.length ? closedGroup() : null,
     empty.length && !canPlace ? el('p', { className: 'dim', textContent: 'Empty: ' + empty.join(' · ') + (placed.size ? '' : " — run /pm-roadmap in the project's repo to place them") }) : null)
 }
 const isOpenWp = w => !['completed', 'archived', 'cancelled'].includes(w.status)

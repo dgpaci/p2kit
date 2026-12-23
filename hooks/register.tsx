@@ -627,34 +627,48 @@ export const register: Register = on => {
         ],
       },
       {
-        // Work packages by roadmap horizon: Now, Next, Later, then every other one as Not placed (open with no horizon, or closed).
+        // Work packages by roadmap horizon: Now, Next, Later; the open ones with no horizon last in Later, marked "to be placed", the
+        // closed ones folded in one row.
         id: 'wps', label: 'Work packages',
         render: () => {
           const placedIds = new Set(placed.map(one => one.wp.id))
-          const groups: [string, WorkPackage[]][] = [
-            ...(['now', 'next', 'later'] as const).map(horizon => [HORIZON_LABEL[horizon], placed.filter(one => one.label === HORIZON_LABEL[horizon]).map(one => one.wp)] as [string, WorkPackage[]]),
-            ['Not placed', p.workPackages.filter(wp => !placedIds.has(wp.id))],
-          ]
+          const isClosed = (wp: WorkPackage) => ['completed', 'archived', 'cancelled'].includes(wp.status)
+          const unplaced = p.workPackages.filter(wp => !isClosed(wp) && !placedIds.has(wp.id))
+          const closed = p.workPackages.filter(isClosed)
+          const groups = (['now', 'next', 'later'] as const).map(horizon => [HORIZON_LABEL[horizon], [
+            ...placed.filter(one => one.label === HORIZON_LABEL[horizon]).map(one => one.wp),
+            ...(horizon === 'later' ? unplaced : []),
+          ]] as [string, WorkPackage[]])
+          const getRow = (wp: WorkPackage) => (
+            <Box key={`wp:${wp.path}`} flexDirection="row" columnGap={1}>
+              <Text color={WP_COLOR[wp.status] ?? 'white'} mono>{wp.status.padEnd(11)}</Text>
+              <Button plain onPress={() => void openFile($, wp.path)}>{`${wp.id} ${wp.title}`}</Button>
+              <Text dimColor>{[unplaced.includes(wp) && 'to be placed', wp.stage === null ? '' : `stage ${wp.stage}`, wp.due && `due ${wp.due}`].filter(Boolean).join(' · ')}</Text>
+              {wp.delivery && !themes.some(one => one.id === wp.id) && (
+                <Button key={`theme:${wp.id}`} plain onPress={() => show(`theme:${wp.id}`)}>work theme</Button>
+              )}
+              {getWpEffortText(wp) && <Text dimColor>{getWpEffortText(wp)}</Text>}
+              {!isClosed(wp) && (
+                <Button key={`move:${wp.id}`} plain onPress={() => void moveFromPane($, p, wp)}>{placedIds.has(wp.id) ? 'move' : `place ${wp.id}`}</Button>
+              )}
+            </Box>
+          )
           return [
             <Text mono>{getProgressBar(p)}</Text>,
             ...(p.effort ? [<Text wrap="truncate-end">{getStageEffortLine(p.effort)}</Text>] : []),
             ...(p.workPackages.length === 0 ? [<Text dimColor>None yet.</Text>] : groups.filter(([, list]) => list.length).flatMap(([label, list]) => [
               <Text bold>{`${label} · ${list.length}`}</Text>,
-              ...list.map(wp => (
-                <Box key={`wp:${wp.path}`} flexDirection="row" columnGap={1}>
-                  <Text color={WP_COLOR[wp.status] ?? 'white'} mono>{wp.status.padEnd(11)}</Text>
-                  <Button plain onPress={() => void openFile($, wp.path)}>{`${wp.id} ${wp.title}`}</Button>
-                  <Text dimColor>{[wp.stage === null ? '' : `stage ${wp.stage}`, wp.due && `due ${wp.due}`].filter(Boolean).join(' · ')}</Text>
-                  {wp.delivery && !themes.some(one => one.id === wp.id) && (
-                    <Button key={`theme:${wp.id}`} plain onPress={() => show(`theme:${wp.id}`)}>work theme</Button>
-                  )}
-                  {getWpEffortText(wp) && <Text dimColor>{getWpEffortText(wp)}</Text>}
-                  {!['completed', 'archived', 'cancelled'].includes(wp.status) && (
-                    <Button key={`move:${wp.id}`} plain onPress={() => void moveFromPane($, p, wp)}>{placedIds.has(wp.id) ? 'move' : `place ${wp.id}`}</Button>
-                  )}
-                </Box>
-              )),
+              ...list.map(getRow),
             ])),
+            ...(closed.length ? [(
+              <Box key="row:closed-wps" flexDirection="column">
+                <Box flexDirection="row" columnGap={1}>
+                  <Button key="fold:closed-wps" plain onPress={() => toggle('closed-wps')}>{openRow === 'closed-wps' ? '▾' : '▸'}</Button>
+                  <Text dimColor>{`Closed · ${closed.length}`}</Text>
+                </Box>
+                {openRow === 'closed-wps' && closed.map(getRow)}
+              </Box>
+            )] : []),
           ]
         },
       },
