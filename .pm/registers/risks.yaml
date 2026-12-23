@@ -4,30 +4,39 @@ risks:
     category: threat
     probability: high
     impact: medium
-    response: reduce
     owner: Davide Paci
     status: open
+    response: accept
+    response_actions: "Si accetta esplicitamente l'assenza di verifica indipendente: progetto leggero e sperimentale, scadenze spostabili; se serve supporto si attivano cgabriel (sistemista), mbertoldi e ombracorta (sviluppatori Softwell)"
+    verdict: adequate
+    verdict_reason: Accettazione esplicita e coerente con un progetto sperimentale a scadenze flessibili; supporto con persone nominate se serve
   - id: R-002
     title: Real use comes from one project only (anaci), so the plugin may fit its habits and not others
     category: threat
     probability: medium
     impact: medium
-    response: reduce
     owner: Davide Paci
     status: open
+    response: reduce
+    response_actions: 'Uso esteso già a 4 progetti diversi: anaci, p2kit stesso a scopo test, allineamento Softwell e gramlot, di dimensioni e caratteristiche diverse per fare prove differenti'
+    verdict: adequate
+    verdict_reason: Quattro progetti diversi per dimensione e natura colpiscono la causa; le prove che contano sono allineamento Softwell e gramlot
   - id: R-003
     title: A change to the .pm/ schema breaks the data of projects already managed with p2kit
     category: threat
     probability: medium
     impact: high
-    response: reduce
     owner: Davide Paci
     status: open
+    response: reduce
+    response_actions: Compresenza di p2kit-web, versione a database; procedure di conversione fatte apposta per mantenere lo storico, seppur ridotto nella fase sperimentale
+    verdict: adequate
+    verdict_reason: Conversioni dedicate a ogni cambio di schema colpiscono la causa; storico ridotto accettabile solo in fase sperimentale, manca un backup prima della conversione
   - id: R-004
     title: WP-07 and WP-06 Macro 5 share stage 3, which ends 2026-12-31 with 3 h of effort tolerance
     category: threat
     probability: medium
     impact: medium
     owner: Davide Paci
-    status: open
+    status: closed
     cause: "seven WP-07 steps planned in under three weeks next to the hosted desk's cutover"
