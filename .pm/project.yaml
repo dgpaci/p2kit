@@ -94,3 +94,7 @@ approvals:
     by: Davide Paci
     date: 2026-12-22
     note: "WP-08 Forge desk and WP-09 Timesheet authorized in stage 3, due 2027-01-15, estimate not set; stated in chat"
+hosted:
+  desk: http://127.0.0.1:8790
+  code: P2KIT
+  since: 2026-12-23
