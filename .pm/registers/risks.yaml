@@ -7,7 +7,7 @@ risks:
     owner: Davide Paci
     status: open
     response: accept
-    response_actions: 'Si accetta esplicitamente l'assenza di verifica indipendente: progetto leggero e sperimentale, scadenze spostabili; se serve supporto si attivano cgabriel (sistemista), mbertoldi e ombracorta (sviluppatori Softwell)'
+    response_actions: "Si accetta esplicitamente l'assenza di verifica indipendente: progetto leggero e sperimentale, scadenze spostabili; se serve supporto si attivano cgabriel (sistemista), mbertoldi e ombracorta (sviluppatori Softwell)"
     verdict: adequate
     verdict_reason: Accettazione esplicita e coerente con un progetto sperimentale a scadenze flessibili; supporto con persone nominate se serve
   - id: R-002
@@ -39,4 +39,4 @@ risks:
     impact: medium
     owner: Davide Paci
     status: closed
-    cause: seven WP-07 steps planned in under three weeks next to the hosted desk's cutover
+    cause: "seven WP-07 steps planned in under three weeks next to the hosted desk's cutover"

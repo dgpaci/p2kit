@@ -3,7 +3,7 @@ entries:
   - { id: D-002, date: 2026-11-27, kind: event, source: forge, text: 'issue opened: Desk: replace the big New issue button with contextual actions', ref: '#94' }
   - { id: D-003, date: 2026-11-27, kind: event, source: forge, text: 'issue opened: Desk helper: Draft with Claude in the action dialogs', ref: '#95' }
   - { id: D-004, date: 2026-11-27, kind: event, source: forge, text: 'issue opened: New skills: pm-problem (Issue Report) and pm-document', ref: '#96' }
-  - { id: D-005, date: 2026-11-27, kind: event, source: forge, text: 'pull request merged: fix(time): let a past day be written while today's desk clock runs', ref: '#92' }
+  - { id: D-005, date: 2026-11-27, kind: event, source: forge, text: "pull request merged: fix(time): let a past day be written while today's desk clock runs", ref: '#92' }
   - { id: D-006, date: 2026-11-27, kind: decision, source: manual, text: 'desk actions: Claude drafts the fields in the background, the helper writes on Confirm; the Issue Report is named pm-problem', ref: '#95' }
   - { id: D-007, date: 2026-11-27, kind: event, source: forge, text: 'issue closed: Desk: replace the big New issue button with contextual actions', ref: '#94' }
   - { id: D-008, date: 2026-11-27, kind: event, source: forge, text: 'issue closed: New skills: pm-problem (Issue Report) and pm-document', ref: '#96' }
@@ -13,7 +13,7 @@ entries:
   - { id: D-012, date: 2026-11-27, kind: event, source: forge, text: 'pull request merged: Desk: Draft with Claude in the action dialogs', ref: '#99' }
   - { id: D-013, date: 2026-11-27, kind: decision, source: manual, text: 'desk buttons use the + form: + issue, + risk, + problem, + log, + iteration, + report, + document, + work package', ref: '#94' }
   - { id: D-014, date: 2026-11-27, kind: decision, source: manual, text: 'Draft with Claude: default model sonnet, no spend cap per click', ref: '#95' }
-  - { id: D-015, date: 2026-11-27, kind: action, source: manual, text: 'resume from #78, the objectives review', ref: '#78', owner: Davide Paci, status: done }
+  - { id: D-015, date: 2026-11-27, kind: action, source: manual, text: 'resume from #78, the objectives review', owner: Davide Paci, status: done, ref: '#78' }
   - { id: D-016, date: 2026-12-01, kind: event, source: forge, text: 'issue closed: Desk: the + dialogs as a live Claude session — Claude proposes, the user says yes or no', ref: '#104' }
   - { id: D-017, date: 2026-12-01, kind: event, source: forge, text: 'issue closed: Desk: + log offers "update log" as default kind, which runs pm-log on the day', ref: '#103' }
   - { id: D-018, date: 2026-11-30, kind: event, source: forge, text: 'issue closed: Desk: make the browser desk fluid and self-sufficient for routine operations', ref: '#93' }
@@ -28,7 +28,7 @@ entries:
   - { id: D-027, date: 2026-12-02, kind: event, source: forge, text: 'issue closed: Desk: catch up on days whose time or forge events were never logged', ref: '#111' }
   - { id: D-028, date: 2026-12-02, kind: event, source: forge, text: 'issue closed: Desk: refresh the browser desk without a Claude session', ref: '#102' }
   - { id: D-029, date: 2026-12-02, kind: event, source: forge, text: 'issue closed: Sync desk changes to the forge: choose the forge entity that mirrors the project', ref: '#84' }
-  - { id: D-030, date: 2026-12-02, kind: event, source: forge, text: 'issue closed: Objectives review: check the brief's objectives and write the review document', ref: '#78' }
+  - { id: D-030, date: 2026-12-02, kind: event, source: forge, text: "issue closed: Objectives review: check the brief's objectives and write the review document", ref: '#78' }
   - { id: D-031, date: 2026-12-02, kind: event, source: forge, text: 'issue closed: Desk: Needs attention in three boxes, readiness only on assigned issues', ref: '#115' }
   - { id: D-032, date: 2026-12-02, kind: event, source: forge, text: 'issue closed: pm-log: deduplicate forge events by event and ref, not by ref alone', ref: '#100' }
   - { id: D-033, date: 2026-12-02, kind: event, source: forge, text: 'issue closed: Timesheet: parallel Claude sessions each keep their time', ref: '#112' }

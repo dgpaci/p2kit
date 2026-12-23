@@ -1,3 +1,4 @@
+# Time crystallized by /pm-log from the local time log (docs/pm-schema.md → Timesheets).
 entries:
   - { date: 2026-12-01, kind: dev, minutes: 135 }
   - { date: 2026-12-02, kind: dev, minutes: 180 }

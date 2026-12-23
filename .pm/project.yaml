@@ -1,7 +1,8 @@
+# p2kit project file — schema: docs/pm-schema.md
 schema: 1
 name: p2kit
 code: P2KIT
-profile: agile
+profile: agile                  # light | full | agile
 status: delivery
 stage:
   current: 3
@@ -60,11 +61,11 @@ approvals:
   - decision: stage-2-end-date
     by: Davide Paci
     date: 2026-12-01
-    note: stage 2 no longer continuous, ends 2026-12-31; WP-05 estimated 13 h (about 3 h a week); effort tolerance 3 h, time tolerance 0 days; stated in chat
+    note: "stage 2 no longer continuous, ends 2026-12-31; WP-05 estimated 13 h (about 3 h a week); effort tolerance 3 h, time tolerance 0 days; stated in chat"
   - decision: objectives-review
     by: Davide Paci
     date: 2026-12-02
-    note: 'reviews/2026-12-02.md: O-7 met'
+    note: "reviews/2026-12-02.md: O-7 met"
   - decision: approve-brief-v0.4
     by: Davide Paci
     date: 2026-12-02
@@ -76,20 +77,20 @@ approvals:
   - decision: authorize-stage-3
     by: Davide Paci
     date: 2026-12-02
-    note: stage 3 Hosted desk for WP-06, 2026-12-02 to 2026-12-31, stated in chat
+    note: "stage 3 Hosted desk for WP-06, 2026-12-02 to 2026-12-31, stated in chat"
   - decision: authorize-wp-07
     by: Davide Paci
     date: 2026-12-11
-    note: WP-07 Delivery discipline authorized in stage 3, due 2026-12-31, estimate 12 h, horizon now; stated in chat
+    note: "WP-07 Delivery discipline authorized in stage 3, due 2026-12-31, estimate 12 h, horizon now; stated in chat"
   - decision: approve-brief-v0.5
     by: Davide Paci
     date: 2026-12-14
-    note: 'brief v0.5 approved in chat: scope extended to forge-desk and timesheet, O-9 one project for the family (WP-07 #134 #135, WP-08, WP-09); repos: lists the four repos, read whole'
+    note: "brief v0.5 approved in chat: scope extended to forge-desk and timesheet, O-9 one project for the family (WP-07 #134 #135, WP-08, WP-09); repos: lists the four repos, read whole"
   - decision: extend-stage-3
     by: Davide Paci
     date: 2026-12-22
-    note: stage 3 and WP-06 end 2027-01-15 instead of 2026-12-31; stated in chat
+    note: "stage 3 and WP-06 end 2027-01-15 instead of 2026-12-31; stated in chat"
   - decision: authorize-wp-08-wp-09
     by: Davide Paci
     date: 2026-12-22
-    note: WP-08 Forge desk and WP-09 Timesheet authorized in stage 3, due 2027-01-15, estimate not set; stated in chat
+    note: "WP-08 Forge desk and WP-09 Timesheet authorized in stage 3, due 2027-01-15, estimate not set; stated in chat"
