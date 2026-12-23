@@ -1,0 +1,8 @@
+entries:
+  - { date: 2026-12-01, kind: dev, minutes: 135 }
+  - { date: 2026-12-02, kind: dev, minutes: 180 }
+  - { date: 2026-12-04, kind: dev, minutes: 180 }
+  - { date: 2026-12-05, kind: dev, minutes: 15 }
+  - { date: 2026-12-09, kind: dev, minutes: 45 }
+  - { date: 2026-12-10, kind: dev, minutes: 45 }
+  - { date: 2026-12-11, kind: dev, minutes: 105 }
