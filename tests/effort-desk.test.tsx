@@ -81,6 +81,8 @@ test('the desk shows the stage effort in the row, the computed tolerance in the 
   expect((await ui.find({ type: 'Text', text: '● effort 4/4h' }))?.props.color).toBe('red')
   await ui.press({ key: 'tab:wps' })
   expect(await ui.find({ type: 'Text', text: 'Stage 2 effort: 14h of 10h, deviation +4h over 1 work packages' })).toBeTruthy()
+  // WP-01 is completed: its figures are in the folded Closed group.
+  await ui.press({ key: 'fold:closed-wps' })
   expect(await ui.find({ type: 'Text', text: 'est 10h · act 14h · +4h' })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: 'est 8h' })).toBeTruthy()
   await ui.press({ key: 'back' })

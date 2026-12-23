@@ -14,11 +14,13 @@ const FILES: Record<string, string> = {
   '/t/road/.pm/work-packages/WP-02.md': wpText('WP-02', 'authorized', 'horizon: now\nrank: 1\n'),
   '/t/road/.pm/work-packages/WP-03.md': wpText('WP-03', 'draft', 'horizon: later\n'),
   '/t/road/.pm/work-packages/WP-04.md': wpText('WP-04', 'draft', ''),
+  '/t/road/.pm/work-packages/WP-05.md': wpText('WP-05', 'completed', 'horizon: now\nrank: 3\n'),
+  '/t/road/.pm/work-packages/WP-06.md': wpText('WP-06', 'cancelled', ''),
   '/t/plain/.pm/project.yaml': 'name: Plain\n',
 }
 const DIRS: Record<string, string[]> = {
   '/t/road/.pm': ['roadmap.md', 'roadmap-external.md'],
-  '/t/road/.pm/work-packages': ['WP-01.md', 'WP-02.md', 'WP-03.md', 'WP-04.md'],
+  '/t/road/.pm/work-packages': ['WP-01.md', 'WP-02.md', 'WP-03.md', 'WP-04.md', 'WP-05.md', 'WP-06.md'],
 }
 const PANE = {
   plugin: 'p2kit',
@@ -31,7 +33,8 @@ const RUN = { command: 'pm-desk', args: '', origin: { kind: 'composer' }, presen
 
 test('the Work packages tab groups the work packages by horizon and the generated roadmaps are under Documents, in the page and the pane', async ($, on) => {
   // wf:contract: No Roadmap tab: the Work packages tab groups them in blocks "Now", "Next", "Later" in project.roadmap order, then
-  // wf:contract: "Not placed" with every other work package (open with no horizon, or closed); empty groups share one "Empty: …" line,
+  // wf:contract: the open ones with no horizon last in "Later", marked "to be placed", their files unchanged; the closed ones, whatever
+  // wf:contract: their horizon, in a "Closed" group folded until clicked (issue #148); empty groups share one "Empty: …" line,
   // wf:contract: which points to /pm-roadmap while nothing is placed; with the helper every group shows, an empty one as a drop zone.
   // wf:contract: Pane: a bold "<group> · <n>" line per non-empty group, then its work packages, each with a move (placed) or place button.
   // wf:contract: .pm/roadmap.md and .pm/roadmap-external.md, when present, are listed under Documents like every other .pm product.
@@ -52,7 +55,9 @@ test('the Work packages tab groups the work packages by horizon and the generate
   expect(script).not.toContain("['roadmap', ")
   expect(script).toContain("['wps', 'Work packages', p => p.workPackages.length, workPackages],")
   expect(script).toContain("const HORIZONS = [['now', 'Now'], ['next', 'Next'], ['later', 'Later']]")
-  expect(script).toContain("['Not placed', p.workPackages.filter(w => !placed.has(w.id))]")
+  expect(script).not.toContain('Not placed')
+  expect(script).toContain("concat(key === 'later' ? p.workPackages.filter(isUnplaced) : [])")
+  expect(script).toContain("HORIZONS.concat([['', 'Take off the roadmap']])")
   expect(script).toContain(`" — run /pm-roadmap in the project's repo to place them"`)
   expect(script).not.toContain('${')
   // Horizon and rank are set by drag and drop (issue #67): no select or rank input, one wp-place action.
@@ -93,8 +98,14 @@ test('the Work packages tab groups the work packages by horizon and the generate
   expect(await ui.find({ type: 'Button', key: 'tab:roadmap' })).toBeFalsy()
   await ui.press({ key: 'tab:wps' })
   expect(await ui.find({ type: 'Text', text: 'Now · 2' })).toBeTruthy()
-  expect(await ui.find({ type: 'Text', text: 'Later · 1' })).toBeTruthy()
-  expect(await ui.find({ type: 'Text', text: 'Not placed · 1' })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: 'Later · 2' })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: 'to be placed · stage 2' })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: 'Closed · 2' })).toBeTruthy()
+  expect(await ui.find({ type: 'Button', text: 'WP-05 WP-05 title' })).toBeFalsy()
+  await ui.press({ key: 'fold:closed-wps' })
+  expect(await ui.find({ type: 'Button', text: 'WP-05 WP-05 title' })).toBeTruthy()
+  expect(await ui.find({ type: 'Button', text: 'WP-06 WP-06 title' })).toBeTruthy()
+  expect(await ui.find({ type: 'Button', key: 'move:WP-05' })).toBeFalsy()
   expect(await ui.find({ type: 'Text', text: 'Next · 0' })).toBeFalsy()
   expect(await ui.find({ type: 'Button', key: 'move:WP-01' })).toBeTruthy()
   expect(await ui.find({ type: 'Button', key: 'move:WP-04', text: 'place WP-04' })).toBeTruthy()

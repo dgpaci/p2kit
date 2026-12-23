@@ -45,7 +45,7 @@ badge. The Team tab shows the roles on top, then each person with the
   board is recorded on its own as desk presence; both are kept on your machine with the development sessions other
   tools log, until `/pm-log` or the desk's *Close the day…* writes the day to your timesheet in `.pm/timesheets/`, each
   line rounded up to a quarter of an hour (and, on Forgejo, to the issues' tracked times). A day never logged shows
-  under *Days not logged* in Needs attention, where *Catch up…* proposes its forge events and its time. The Work packages tab groups them in Now, Next, Later and Not placed
+  under *Days not logged* in Needs attention, where *Catch up…* proposes its forge events and its time. The Work packages tab groups them in Now, Next and Later, the closed ones folded
   (`/pm-roadmap`, or drag and drop in the browser page); in Documents, in the
   browser with the helper, a Markdown document opens rendered as a page styled like the desk; and
   Registers holds risks (with their response and Claude's verdict on it), approvals, problems (the PRINCE2 issue register),
